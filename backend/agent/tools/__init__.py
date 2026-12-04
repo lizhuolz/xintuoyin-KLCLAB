@@ -5,7 +5,7 @@ from .rag_tool import rag_tool
 
 # chatbot 阶段的工具：故意 *不* 暴露 sql_tool —— SQL 路由由独立的 should_sql/sql_planner 子流程处理，
 # 避免模型在 chatbot 阶段误选 sql_tool（或不选 → 错过 SQL 路径）。
-# 触发 SQL 的判断由 should_sql_node（LLM 路由分类器）+ _looks_like_sql_query 关键词协同完成。
+# 本地请求先由 should_sql_node 判断数据来源；联网请求先搜索，再进入同一分类器。
 WEB_TOOLS = [calculator, echo, search_tool, rag_tool]
 LOCAL_TOOLS = [calculator, echo, rag_tool]
 

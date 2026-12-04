@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 from agent.node import make_chatbot_node, make_should_sql_node
-from agent.router import route_after_chatbot_local
+from agent.router import route_after_chatbot_local, route_after_should_sql, route_start
 from agent.sql_planner import make_sql_planner_node
 from agent.utils import extract_current_user_question
 
@@ -66,9 +66,10 @@ class SQLQuestionFlowTests(unittest.TestCase):
         self.assertEqual(state['query_context'], '项目ID 17；附件普通编号0006')
 
     def test_entity_count_question_still_enters_sql_after_history_is_removed(self):
-        state = {'messages': [HumanMessage(content='项目成员有几个？'), AIMessage(content='待查询')],
+        state = {'messages': [HumanMessage(content='项目成员有几个？')],
                  'current_question': '项目成员有几个？'}
-        self.assertEqual(route_after_chatbot_local(state), 'should_sql')
+        self.assertEqual(route_start(state), 'should_sql')
+        self.assertEqual(route_after_should_sql(dict(state, sql_needed=True)), 'sql_planner')
 
     def test_project_list_requests_enter_sql_without_history_keywords(self):
         questions = [
@@ -79,9 +80,10 @@ class SQLQuestionFlowTests(unittest.TestCase):
         ]
         for question in questions:
             with self.subTest(question=question):
-                state = {'messages': [HumanMessage(content=question), AIMessage(content='待处理')],
+                state = {'messages': [HumanMessage(content=question)],
                          'current_question': question}
-                self.assertEqual(route_after_chatbot_local(state), 'should_sql')
+                self.assertEqual(route_start(state), 'should_sql')
+                self.assertEqual(route_after_should_sql(dict(state, sql_needed=True)), 'sql_planner')
 
     def test_project_instructions_and_explanations_do_not_enter_sql(self):
         questions = ['如何查看项目？', '如何查看项目列表？', '列出项目管理的常见方法。',
@@ -90,6 +92,8 @@ class SQLQuestionFlowTests(unittest.TestCase):
             with self.subTest(question=question):
                 state = {'messages': [HumanMessage(content=question), AIMessage(content='说明')],
                          'current_question': question}
+                self.assertEqual(route_start(state), 'should_sql')
+                self.assertEqual(route_after_should_sql(dict(state, sql_needed=False)), 'chatbot_local')
                 self.assertEqual(route_after_chatbot_local(state), 'end')
 
     def test_machine_document_turns_thinking_off(self):

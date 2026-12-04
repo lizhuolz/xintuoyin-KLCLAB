@@ -105,6 +105,59 @@ class SQLPolicyTests(unittest.TestCase):
                     "SELECT SUM(CASE WHEN ID=51 THEN 1 ELSE 0 END) FROM t_staff"]:
             self.assertIn("`TENANT_ID` = 6", self.policy.restrict_sql(sql, self.columns))
 
+    def test_exists_preserves_inner_and_outer_isolation(self):
+        queries = [
+            ("SELECT p.ID FROM t_project p WHERE EXISTS "
+             "(SELECT 1 FROM t_project_user u WHERE u.PROJECT_ID=p.ID OR 1=1)", [(10,)]),
+            ("SELECT ID FROM t_staff WHERE EXISTS (SELECT 1 FROM t_project WHERE ID=11)", []),
+            ("SELECT ID FROM t_project WHERE EXISTS (SELECT 1 FROM t_staff WHERE ID=53)", []),
+            ("SELECT ID FROM t_project WHERE NOT EXISTS (SELECT 1 FROM t_project WHERE ID=11)", [(10,)]),
+            ("SELECT ID FROM t_staff WHERE EXISTS "
+             "(SELECT ID FROM t_project WHERE ID=11 UNION SELECT ID FROM t_project WHERE ID=12)", []),
+        ]
+        for sql, expected in queries:
+            with self.subTest(sql=sql):
+                self.assertEqual(self.run_query(sql), expected)
+
+    def test_admin_exists_still_filters_other_tenants(self):
+        self.policy = SQLPermissions(6, None, allow_all_projects=True)
+        self.assertEqual(self.run_query(
+            "SELECT p.ID FROM t_project p WHERE EXISTS "
+            "(SELECT 1 FROM t_project_user u WHERE u.PROJECT_ID=p.ID) ORDER BY p.ID"), [(10,), (11,)])
+        self.assertEqual(self.run_query(
+            "SELECT ID FROM t_staff WHERE EXISTS (SELECT 1 FROM t_project WHERE ID=12)"), [])
+
+    def test_mysql_date_and_json_expressions_keep_scope_filters(self):
+        queries = [
+            "SELECT DATE_FORMAT('2026-05-01', '%Y-%m') FROM t_project",
+            "SELECT DATE('2026-05-01') FROM t_project",
+            "SELECT YEAR(ID) FROM t_project",
+            "SELECT MONTH(ID) FROM t_project",
+            "SELECT QUARTER('2026-05-01') FROM t_project",
+            "SELECT JSON_VALID('[\"甲\"]') FROM t_project",
+            "SELECT JSON_CONTAINS('[\"甲\"]', '\"甲\"') FROM t_project",
+            "SELECT JSON_CONTAINS('[\"甲\"]', JSON_QUOTE('甲')) FROM t_project",
+        ]
+        for sql in queries:
+            with self.subTest(sql=sql):
+                rewritten = self.policy.restrict_sql(sql, self.columns)
+                self.assertIn("`TENANT_ID` = 6", rewritten)
+                self.assertIn("`OPERATER_STATUS` > 0", rewritten)
+                self.assertIn("`ID` IN (10)", rewritten)
+
+    def test_exists_does_not_bypass_unsafe_function_or_table_checks(self):
+        queries = [
+            "SELECT ID FROM t_project WHERE EXISTS (SELECT SLEEP(1) FROM t_staff)",
+            "SELECT ID FROM t_project WHERE EXISTS (SELECT LOAD_FILE('/etc/passwd') FROM t_staff)",
+            "SELECT ID FROM t_project WHERE EXISTS (SELECT custom_func(ID) FROM t_staff)",
+            "SELECT ID FROM t_project WHERE EXISTS (SELECT 1 FROM another.t_staff)",
+            "SELECT ID FROM t_project WHERE EXISTS (SELECT 1 FROM not_allowed)",
+            "WITH RECURSIVE x AS (SELECT ID FROM t_project) SELECT ID FROM x",
+        ]
+        for sql in queries:
+            with self.subTest(sql=sql), self.assertRaises(SQLAccessDenied):
+                self.policy.restrict_sql(sql, self.columns)
+
     def test_resources_independent_of_reference(self):
         self.assertNotIn("db_cyn", str(RESOURCE_DIR))
         allowed, project = load_table_policy()

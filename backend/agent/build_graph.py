@@ -63,12 +63,12 @@ def build_graph():
     graph_builder.add_node("sql_answer", sql_answer_node)
     graph_builder.add_node("sql_rag_fallback", sql_rag_fallback_node)
 
-    # START -> (local/web)
+    # 本地先判断数据来源；显式联网先完成搜索。
     graph_builder.add_conditional_edges(
         START,
         route_start,
         {
-            "chatbot_local": "chatbot_local",
+            "should_sql": "should_sql",
             "chatbot_web": "chatbot_web",
         },
     )
@@ -79,8 +79,6 @@ def build_graph():
         route_after_chatbot_local,
         {
             "tools_local": "tools_local",
-            "should_sql": "should_sql",
-            "sql_rag_fallback": "sql_rag_fallback",  # sql_tool 直接失败时跳到 fallback
             "end": END,
         },
     )
@@ -93,17 +91,15 @@ def build_graph():
         {
             "tools_web": "tools_web",
             "should_sql": "should_sql",
-            "sql_rag_fallback": "sql_rag_fallback",  # 同上
-            "end": END,
         },
     )
     graph_builder.add_edge("tools_web", "chatbot_web")
 
-    # should_sql -> (sql / end)
+    # 分类一次，进入数据库、普通聊天或结束已完成的联网回答。
     graph_builder.add_conditional_edges(
         "should_sql",
         route_after_should_sql,
-        {"sql_planner": "sql_planner", "end": END},
+        {"sql_planner": "sql_planner", "chatbot_local": "chatbot_local", "end": END},
     )
 
     # sql_planner -> (sql_tools / sql_answer)

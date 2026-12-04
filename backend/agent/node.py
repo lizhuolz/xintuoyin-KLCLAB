@@ -309,9 +309,9 @@ def make_should_sql_node(SQL_TOOL_NAME) -> GraphState:
         user_text = state.get("current_question") or extract_current_user_question(state["messages"])
         system = SystemMessage(
             content=(
-                "你是一个路由分类器。任务：判断用户问题是否必须通过数据库(SQL)查询才能回答。\n"
-                "只有当需要从数据库取数/统计/列表/筛选/聚合/排行/时间范围数据等，才返回 sql_needed=true。\n"
-                "如果仅靠常识、解释、建议、写作、代码示例即可回答，返回 sql_needed=false。\n"
+                "判断回答当前问题所需的数据来源。需要核实业务系统中实际保存的事实、记录或它们之间的关系时，返回 sql_needed=true。\n"
+                "即使答案可能是空、否或零，也需要查实际记录才能得出结论。\n"
+                "仅要求解释概念、说明操作、根据给定材料作答或进行一般讨论，返回 sql_needed=false。\n"
                 "你必须只输出严格 JSON，不要输出任何多余文字。\n"
                 '输出格式：{"sql_needed": true/false, "reason": "一句话原因"}'
             )
@@ -321,14 +321,11 @@ def make_should_sql_node(SQL_TOOL_NAME) -> GraphState:
         resp = judge_llm.invoke([system, human])
         content = getattr(resp, "content", "") or ""
 
-        try:
-            obj = safe_json_load(content)
-            sql_needed = bool(obj.get("sql_needed", False))
-            reason = str(obj.get("reason", "") or "")
-        except Exception:
-            sql_needed = False
-            reason = "LLM 输出解析失败，默认不走 SQL。"
-
+        obj = safe_json_load(content)
+        sql_needed = obj.get("sql_needed")
+        if not isinstance(sql_needed, bool):
+            raise ValueError("SQL 路由未返回有效的布尔判定。")
+        reason = str(obj.get("reason", "") or "")
         updates = {
             "sql_needed": sql_needed,
             "sql_reason": reason,
