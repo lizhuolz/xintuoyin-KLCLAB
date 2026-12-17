@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "menu_codes": {
+    "42": "projectList",
+    "179": "projectManage:projectList:person-WorkHourSheet",
+    "198": "projectManage:projectList:fixed-WorkHourSheet",
+    "207": "projectManage:projectList:Intangible-WorkHourSheet",
+    "227": "projectManage:projectList:file-result-detail",
+    "231": "projectManage:projectList:file-acceptance-detail",
+    "235": "projectManage:projectList:file-other-detail",
+    "240": "projectManage:projectList:budget",
+    "250": "rd-allocation"
+  },
+  "views": {
+    "项目列表": {
+      "menu": 42,
+      "rows": "3–10",
+      "from": "t_project p",
+      "datetime_fields": ["创建时间"],
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "项目类型": "p.PROJECT_TYPE",
+        "项目负责人": "p.PROJECT_MANAGER_NAMES",
+        "项目状态": "p.PROJECT_STATUS",
+        "创建时间": "p.CREATE_TIME",
+        "项目总预算": "p.GENERAL_BUDGET",
+        "开始日期": "p.START_DATE",
+        "结束日期": "p.END_DATE"
+      }
+    },
+    "人员工时表": {
+      "menu": 179,
+      "rows": "62–65,67",
+      "from": "t_project_user_r_d_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,STAFF_ID FROM t_project_user) a ON a.PROJECT_ID=w.PROJECT_ID AND a.STAFF_ID=w.STAFF_ID JOIN t_staff o ON o.ID=a.STAFF_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "姓名": "o.FULL_NAME",
+        "工号": "o.WORK_NUM",
+        "部门": "o.DEPT_NAME",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": false
+    },
+    "人员研发工时分摊": {
+      "menu": 250,
+      "rows": "164–169,171",
+      "from": "t_project_user_r_d_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,STAFF_ID FROM t_project_user) a ON a.PROJECT_ID=w.PROJECT_ID AND a.STAFF_ID=w.STAFF_ID JOIN t_staff o ON o.ID=a.STAFF_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "姓名": "o.FULL_NAME",
+        "工号": "o.WORK_NUM",
+        "聘用方式": "o.EMPLOYMENT_METHOD",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": false
+    },
+    "固定资产工时表": {
+      "menu": 198,
+      "rows": "76–78,80",
+      "from": "t_project_fixed_assets_work_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,FIXED_ASSETS_ID FROM t_project_fixed_assets) a ON a.PROJECT_ID=w.PROJECT_ID AND a.FIXED_ASSETS_ID=w.FIXED_ASSETS_ID JOIN t_fixed_assets o ON o.ID=a.FIXED_ASSETS_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "资产名称": "o.NAME",
+        "资产编号": "o.CODE",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": true
+    },
+    "固定资产研发工时分摊": {
+      "menu": 250,
+      "rows": "174–178,180",
+      "from": "t_project_fixed_assets_work_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,FIXED_ASSETS_ID FROM t_project_fixed_assets) a ON a.PROJECT_ID=w.PROJECT_ID AND a.FIXED_ASSETS_ID=w.FIXED_ASSETS_ID JOIN t_fixed_assets o ON o.ID=a.FIXED_ASSETS_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "资产名称": "o.NAME",
+        "资产编号": "o.CODE",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": true
+    },
+    "无形资产工时表": {
+      "menu": 207,
+      "rows": "88–90,92",
+      "from": "t_project_intangible_assets_work_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,INTANGIBLE_ASSETS_ID FROM t_project_intangible_assets) a ON a.PROJECT_ID=w.PROJECT_ID AND a.INTANGIBLE_ASSETS_ID=w.INTANGIBLE_ASSETS_ID JOIN t_intangible_assets o ON o.ID=a.INTANGIBLE_ASSETS_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "资产名称": "o.NAME",
+        "资产编号": "o.CODE",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": true
+    },
+    "无形资产研发工时分摊": {
+      "menu": 250,
+      "rows": "183–187,189",
+      "from": "t_project_intangible_assets_work_time w JOIN t_project p ON p.ID=w.PROJECT_ID JOIN (SELECT DISTINCT PROJECT_ID,INTANGIBLE_ASSETS_ID FROM t_project_intangible_assets) a ON a.PROJECT_ID=w.PROJECT_ID AND a.INTANGIBLE_ASSETS_ID=w.INTANGIBLE_ASSETS_ID JOIN t_intangible_assets o ON o.ID=a.INTANGIBLE_ASSETS_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "资产名称": "o.NAME",
+        "资产编号": "o.CODE",
+        "工时日期": "w.DATE",
+        "研发工时": "w.R_D_HOUR"
+      },
+      "review": true
+    },
+    "成果详情": {
+      "menu": 227,
+      "rows": "122–125",
+      "from": "t_project_results d JOIN t_project p ON p.ID=d.PROJECT_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "成果名称": "d.NAME",
+        "成果证书号": "d.CERTIFICATE_NO",
+        "成果类型": "d.TYPE",
+        "获得时间": "d.OBTAIN_TIME"
+      },
+      "detail_keys": [
+        "成果名称",
+        "成果证书号"
+      ],
+      "review": true
+    },
+    "结题验收详情": {
+      "menu": 231,
+      "rows": "133–136",
+      "from": "t_project_acceptance d JOIN t_project p ON p.ID=d.PROJECT_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "验收时间": "d.ACCEPTANCE_TIME",
+        "验收人员": "d.ACCEPTANCE_FULL_NAME",
+        "验收内容": "d.ACCEPTANCE_CONTENT",
+        "验收结论": "d.ACCEPTANCE_CONCLUSION"
+      },
+      "detail_keys": [
+        "验收时间"
+      ],
+      "review": true
+    },
+    "其他文件详情": {
+      "menu": 235,
+      "rows": "143–145",
+      "from": "t_project_other d JOIN t_project p ON p.ID=d.PROJECT_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "报告时间": "d.REPORT_TIME",
+        "报告标题": "d.REPORT_TITLE",
+        "备注": "d.REPORT_REMARK"
+      },
+      "detail_keys": [
+        "报告标题",
+        "报告时间"
+      ],
+      "review": true
+    },
+    "月度预算": {
+      "menu": 240,
+      "rows": "147–155",
+      "from": "t_project_budget b JOIN t_project p ON p.ID=b.PROJECT_ID",
+      "fields": {
+        "项目编号": "p.PROJECT_RESEARCH_SERIAL_NO",
+        "项目名称": "p.PROJECT_NAME",
+        "预算月份": "SUBSTRING(b.DATE,1,7)",
+        "人员人工费": "b.PERSONNEL_LABOR_COSTS",
+        "直接投入费用": "b.DIRECT_INVESTMENT_COST",
+        "折旧费用": "b.FIXED_ASSETS_DEPRECIATION_FEE",
+        "无形资产": "b.INTANGIBLE_ASSETS_AMORTIZATION_FEE",
+        "设计费用": "b.NEW_PRODUCT_DESIGN_FEE",
+        "其他相关": "b.OTHER_RELATED_FEE",
+        "委托研发费用": "b.COMMISSION_R_D_FEE",
+        "月度合计": "COALESCE(b.PERSONNEL_LABOR_COSTS,0)+COALESCE(b.DIRECT_INVESTMENT_COST,0)+COALESCE(b.FIXED_ASSETS_DEPRECIATION_FEE,0)+COALESCE(b.INTANGIBLE_ASSETS_AMORTIZATION_FEE,0)+COALESCE(b.NEW_PRODUCT_DESIGN_FEE,0)+COALESCE(b.OTHER_RELATED_FEE,0)+COALESCE(b.COMMISSION_R_D_FEE,0)"
+      }
+    }
+  }
+}

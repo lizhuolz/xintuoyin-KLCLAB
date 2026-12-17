@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
 from utils.DB_vllm_32B import DB
@@ -13,10 +14,20 @@ def get_db_instance(user):
     role = user.get("role")
     if role not in {ROLE_USER, ROLE_ENTERPRISE_ADMIN}:
         raise SQLAccessDenied("数据库查询功能需要登录后使用，请先登录。")
-    return DB(
+    mode = os.getenv("XTY_SQL_PERMISSION_MODE", "legacy")
+    factory = DB
+    extra_identity = {}
+    if mode == "project9":
+        from utils.project_query import ProjectDB
+        factory = ProjectDB
+        extra_identity["authenticated_user_id"] = user.get("user_id")
+    elif mode != "legacy":
+        raise SQLAccessDenied("SQL 权限模式配置无效")
+    return factory(
         tenant_id=user.get("tenant_id"),
         staff_id=user.get("staff_id"),
         allow_all_projects=role == ROLE_ENTERPRISE_ADMIN,
+        **extra_identity,
     )
 
 
@@ -49,5 +60,9 @@ def sql_tool(question: str, config: RunnableConfig) -> str:
     finally:
         if db is not None:
             db.close()
+    if os.getenv("XTY_SQL_PERMISSION_MODE", "legacy") != "legacy" and not answer.get("project9"):
+        # Initialization and grant failures must not trigger knowledge-base fallback.
+        answer = {"project9": True, "status": "denied", "Access_check": False,
+                  "message": "未取得有效的项目查询授权，未返回数据。"}
     return json.dumps(answer, ensure_ascii=False, default=str)
     

@@ -21,6 +21,11 @@ def make_sql_answer_node():
                 result=json.loads(message.content)
             except (ValueError,TypeError):
                 break
+            if isinstance(result, dict) and result.get("project9") is True:
+                from utils.project_query import render_report
+                return {"messages": [AIMessage(
+                    content=render_report(result),
+                    response_metadata={"finish_reason": "stop", "source": "project9"})]}
             if (isinstance(result,dict) and result.get('status')=='empty'
                     and result.get('Access_check') is not False and result.get('data')==[]):
                 return {'messages':[AIMessage(

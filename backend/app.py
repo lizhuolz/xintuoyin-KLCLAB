@@ -1739,6 +1739,8 @@ async def iterate_chat_events(message, conversation_id: str, web_search: bool, u
         "sql_user": {key: authenticated_user.get(key) for key in ("tenant_id", "staff_id", "role")},
         "sql_query_context": query_context,
     }}
+    if authenticated_user.get("user_id"):
+        config["configurable"]["sql_user"]["user_id"] = authenticated_user["user_id"]
 
     last_chatbot_content = ""
     sources = []
