@@ -1,5 +1,11 @@
 {
   "version": 1,
+  "role_rules": {
+    "shared_roles": [],
+    "all_project_roles": [],
+    "role_enabled": 9999,
+    "menu_enabled": 9999
+  },
   "menu_codes": {
     "42": "projectList",
     "179": "projectManage:projectList:person-WorkHourSheet",

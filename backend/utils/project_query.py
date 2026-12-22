@@ -44,16 +44,21 @@ def compile_query(plan, grants, permissions, columns):
     name = plan.get("view")
     view = policy()["views"].get(name) if isinstance(name, str) else None
     _check(view, _INVALID)
-    # Child reports include the project label, so also require the parent.
-    # Allocation is a sibling page with its own grant for the label.
-    if view["menu"] not in grants.menus or (view["menu"] not in (42, 250) and 42 not in grants.menus):
+    # A menu must be granted directly. Its parent grants no implicit access.
+    if view["menu"] not in grants.menus:
         raise MissingMenu("当前账号没有该项业务查询权限。")
-    _check(not permissions.allow_all_projects or grants.admin)
+    _check(not permissions.allow_all_projects or grants.all_projects_eligible)
     fields = view["fields"]
     selected = plan.get("fields")
     _check(type(selected) is list and 0 < len(selected) <= len(fields))
     _check(all(isinstance(f, str) and f in fields for f in selected))
     _check(len(set(selected)) == len(selected))
+    # Without project-list access, a child report may use an exact project
+    # locator but may not enumerate project labels. Allocation owns its labels.
+    locator_only = 42 not in grants.menus and view["menu"] != 250
+    labels = {"项目名称", "项目编号"}
+    if locator_only:
+        _check(labels.isdisjoint(selected))
     limit = plan.get("limit", _MAX_ROWS)
     _check(type(limit) is int and 1 <= limit <= _MAX_ROWS)
     clauses, values, equals = [], [], set()
@@ -67,6 +72,8 @@ def compile_query(plan, grants, permissions, columns):
         _check((isinstance(value, str) and 0 < len(value.strip()) <= 160)
                or (type(value) is int and abs(value) < 10**18)
                or (type(value) is float and math.isfinite(value) and abs(value) < 10**18))
+        if locator_only and key in labels:
+            _check(op == "=" and isinstance(value, str))
         if op == "=":
             equals.add(key)
         if (key in view.get("datetime_fields", ()) and isinstance(value, str)
@@ -161,9 +168,29 @@ class ProjectDB(DB):
 
     def _load_project_access(self):
         # DB._initialize calls this hook on each new SQL tool invocation.
-        self.grants = resolve_grants(self)
-        self.permissions.allow_all_projects = self.grants.admin
+        self.grants = resolve_grants(
+            self._read_internal, tenant_id=self.tenant_id, user_id=self.authenticated_user_id
+        )
+        # The staff binding is a separate data-scope guard. It cannot supply
+        # user_id, change somebody's menu set or substitute for a missing login.
+        self._verify_project_identity()
+        self.permissions.allow_all_projects = (
+            self.permissions.allow_all_projects and self.grants.all_projects_eligible
+        )
         super()._load_project_access()
+
+    def _verify_project_identity(self):
+        staff_id = positive_id(self.staff_id, "staff_id")
+        rows = self._read_internal(
+            "SELECT 1 AS valid_binding FROM t_staff s "
+            "JOIN t_tenant t ON t.ID=s.TENANT_ID "
+            "WHERE s.TENANT_ID=%s AND s.ID=%s AND s.BELONG_USER_ID=%s "
+            "AND s.OPERATER_STATUS>0 AND s.ENABLE_STATUS=9999 "
+            "AND s.EXIST_WORK_STATUS=9999 AND s.LOCK_STATUS=7777 "
+            "AND t.OPERATER_STATUS>0 AND t.ENABLE_STATUS=9999 AND t.VALID_STATUS=9999",
+            (self.tenant_id, staff_id, self.authenticated_user_id),
+        )
+        _check(len(rows) == 1, "当前登录身份的项目范围无法确认。")
 
     def execute_sql(self, *args, **kwargs):
         return denial(_DENIED)

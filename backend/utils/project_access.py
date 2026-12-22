@@ -23,61 +23,74 @@ def policy():
                 or not isinstance(view.get("datetime_fields", []), list)
                 or not set(view.get("datetime_fields", ())) <= view["fields"].keys()):
             raise ValueError("项目查询字段配置无效")
+    rules = config["role_rules"]
+    for status in ("role_enabled", "menu_enabled"):
+        if type(rules[status]) is not int:
+            raise ValueError("角色或权限点状态配置无效")
+    for key in ("shared_roles", "all_project_roles"):
+        if not isinstance(rules[key], list) or any(
+            not isinstance(pair, list) or len(pair) != 2
+            or any(type(n) is not int for n in pair)
+            or pair[0] < 0 or pair[1] <= 0 for pair in rules[key]
+        ):
+            raise ValueError("角色范围配置无效")
     return config
 
 
-# Role definitions may be shared (tenant 0). Both binding tables MUST use the
-# actual tenant. Match the live plan, not roleName from the five-minute cache.
+# Both links are scoped to the authenticated tenant. Keep roles with no menus
+# in the result so that a second binding cannot silently become a single role.
 _GRANTS = """
-SELECT DISTINCT ur.ENTERPRISE_ROLE_ID AS role_id, r.NAME AS role_name, r.TENANT_ID AS role_tenant,
-       m.ID AS menu_id, m.CODE AS menu_code
-FROM t_staff s
-JOIN t_tenant t ON t.ID=s.TENANT_ID
-JOIN tb_user_enterprise_role_tenant ur
-  ON ur.TENANT_ID=s.TENANT_ID AND ur.USER_ID=s.BELONG_USER_ID
-JOIN t_enterprise_role r
-  ON r.ID=ur.ENTERPRISE_ROLE_ID AND r.TENANT_ID IN (0,s.TENANT_ID)
-JOIN tb_enterprise_role_menu_tenant rm
-  ON rm.TENANT_ID=s.TENANT_ID AND rm.ENTERPRISE_ROLE_ID=r.ID
-JOIN t_enterprise_menu m ON m.ID=rm.ENTERPRISE_MENU_ID
-JOIN t_enterprise_thali pkg ON pkg.ID=t.ENTERPRISE_THALI_ID
-JOIN t_enterprise_auth_version v ON v.ID=pkg.ENTERPRISE_AUTH_VERSION_ID
-JOIN tb_enterprise_auth_version_menu vm
-  ON vm.ENTERPRISE_AUTH_VERSION_ID=v.ID AND vm.ENTERPRISE_MENU_ID=m.ID
-WHERE s.TENANT_ID=%s AND s.ID=%s AND s.BELONG_USER_ID=%s
-  AND s.OPERATER_STATUS>0 AND s.ENABLE_STATUS=9999
-  AND s.ROLE_STATUS=9999 AND s.EXIST_WORK_STATUS=9999 AND s.LOCK_STATUS=7777
-  AND t.OPERATER_STATUS>0 AND t.ENABLE_STATUS=9999 AND t.VALID_STATUS=9999
-  AND t.ENTERPRISE_THALI_STATUS=9999
-  AND CURRENT_TIMESTAMP BETWEEN t.ENTERPRISE_THALI_START_TIME AND t.ENTERPRISE_THALI_END_TIME
-  AND pkg.OPERATER_STATUS>0 AND pkg.ENABLE_STATUS=9999
-  AND v.OPERATER_STATUS>0 AND v.ENABLE_STATUS=9999
-  AND r.OPERATER_STATUS>0 AND r.ENABLE_STATUS=9999
-  AND m.OPERATER_STATUS>0 AND m.ENABLE_STATUS=9999 AND m.VIEW_STATUS=9999
+SELECT DISTINCT ur.ENTERPRISE_ROLE_ID AS role_id, r.NAME AS role_name,
+       r.TENANT_ID AS role_tenant, r.OPERATER_STATUS AS role_status,
+       r.ENABLE_STATUS AS role_enabled, m.ID AS menu_id, m.CODE AS menu_code,
+       m.NAME AS menu_name, m.PARENT_ID AS parent_id,
+       m.OPERATER_STATUS AS menu_status, m.ENABLE_STATUS AS menu_enabled
+FROM tb_user_enterprise_role_tenant ur
+LEFT JOIN t_enterprise_role r ON r.ID=ur.ENTERPRISE_ROLE_ID
+LEFT JOIN tb_enterprise_role_menu_tenant rm
+  ON rm.TENANT_ID=ur.TENANT_ID AND rm.ENTERPRISE_ROLE_ID=ur.ENTERPRISE_ROLE_ID
+LEFT JOIN t_enterprise_menu m ON m.ID=rm.ENTERPRISE_MENU_ID
+WHERE ur.USER_ID=%s AND ur.TENANT_ID=%s
 """
 
 
 @dataclass(frozen=True)
 class Grants:
-    menus: frozenset[int]
-    admin: bool
+    role_id: int
+    role_tenant: int
+    menu_codes: frozenset[tuple[int, str]]
+    all_projects_eligible: bool
+
+    @property
+    def menus(self):
+        return frozenset(mid for mid, _ in self.menu_codes)
 
 
-def resolve_grants(db):
-    tenant = positive_id(db.tenant_id, "tenant_id")
-    staff = positive_id(db.staff_id, "staff_id")
-    user = positive_id(db.authenticated_user_id, "user_id")
-    rows = db._read_internal(_GRANTS, (tenant, staff, user))
-    roles = {(row["role_id"], row["role_name"], row["role_tenant"]) for row in rows}
+def resolve_grants(read, *, user_id, tenant_id):
+    """Return only directly assigned project menus for one authenticated identity."""
+    user = positive_id(user_id, "user_id")
+    tenant = positive_id(tenant_id, "tenant_id")
+    rows = read(_GRANTS, (user, tenant))
+    # No union or implicit choice of a role before SaaS defines this contract.
+    roles = {(r["role_tenant"], r["role_id"]) for r in rows}
     if len(roles) != 1:
-        raise SQLAccessDenied("未取得唯一有效的项目查询角色")
-    codes = policy()["menu_codes"]
-    menus = frozenset(int(row["menu_id"]) for row in rows
-                      if codes.get(str(row["menu_id"])) and
-                      codes[str(row["menu_id"])] == row["menu_code"])
-    if not menus:
+        raise SQLAccessDenied("未取得唯一的租户角色，不能合并或推断权限")
+    owner, role_id = next(iter(roles))
+    config = policy()
+    rules = config["role_rules"]
+    role = [owner, role_id]
+    if owner is None or (owner != tenant and role not in rules["shared_roles"]):
+        raise SQLAccessDenied("角色归属尚未确认")
+    if any((row["role_status"] or 0) <= 0 or row["role_enabled"] != rules["role_enabled"]
+           for row in rows):
+        raise SQLAccessDenied("当前角色未启用")
+    codes = config["menu_codes"]
+    assigned = frozenset(
+        (int(row["menu_id"]), row["menu_code"]) for row in rows
+        if row["menu_id"] is not None
+        and (row["menu_status"] or 0) > 0 and row["menu_enabled"] == rules["menu_enabled"]
+        and str(row["menu_id"]) in codes and codes[str(row["menu_id"])] == row["menu_code"]
+    )
+    if not assigned:
         raise SQLAccessDenied("当前角色没有项目查询权限")
-    # A cached administrator designation alone never grants all projects.
-    _, name, owner = next(iter(roles))
-    admin = db.permissions.allow_all_projects and name == "超级管理员" and owner == 0
-    return Grants(menus, bool(admin))
+    return Grants(role_id, owner, assigned, role in rules["all_project_roles"])

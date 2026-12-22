@@ -15,6 +15,8 @@ CASES = [
     (235, '项目编号 P01 的其他文件详情，报告标题是“示例报告”，请查备注。', '示例备注'),
     (240, '项目编号 P01 在2026年1月的预算中，人员人工费和月度合计分别是多少？', '280'),
     (250, '查询项目编号 P01 的人员研发工时分摊，列出姓名、聘用方式和研发工时。', '全职'),
+    (250, '查询项目编号 P01 的固定资产研发工时分摊，列出资产名称和研发工时。', '设备'),
+    (250, '查询项目编号 P01 的无形资产研发工时分摊，列出资产名称和研发工时。', '软件'),
 ]
 
 
@@ -48,9 +50,9 @@ def main():
             patch.object(ProjectDB, "_initialize", initialize):
         for mid, question, expected in CASES:
             for allow in (True, False):
-                menus = ({mid} if mid == 250 else {42, mid}) if allow else all_ids - {mid}
+                menus = {mid} if allow else all_ids - {mid}
                 fixture.grant(*menus)
-                info = {"menu": mid, "expected": "ok" if allow else "denied"}
+                info = {"menu": mid, "question": question, "granted": sorted(menus), "expected": "ok" if allow else "denied"}
                 try:
                     state = graph.invoke({"messages": [HumanMessage(content=question)], "enable_web": False,
                                           "current_question": question, "select_model": model}, config)

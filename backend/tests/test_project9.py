@@ -20,20 +20,14 @@ class MemoryDB:
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.run = self.conn.execute
         self.conn.executescript("""
-        CREATE TABLE t_tenant (ID,ENABLE_STATUS,OPERATER_STATUS,VALID_STATUS,ENTERPRISE_THALI_STATUS,
-            ENTERPRISE_THALI_ID,ENTERPRISE_THALI_START_TIME,ENTERPRISE_THALI_END_TIME);
-        INSERT INTO t_tenant VALUES(1,9999,1,9999,9999,1,'2000-01-01','2099-01-01');
-        CREATE TABLE t_enterprise_thali (ID,ENABLE_STATUS,OPERATER_STATUS,ENTERPRISE_AUTH_VERSION_ID);
-        INSERT INTO t_enterprise_thali VALUES(1,9999,1,11);
-        CREATE TABLE t_enterprise_auth_version (ID,ENABLE_STATUS,OPERATER_STATUS);
-        INSERT INTO t_enterprise_auth_version VALUES(11,9999,1);
-        CREATE TABLE tb_enterprise_auth_version_menu (ENTERPRISE_AUTH_VERSION_ID,ENTERPRISE_MENU_ID);
+        CREATE TABLE t_tenant (ID,ENABLE_STATUS,OPERATER_STATUS,VALID_STATUS);
+        INSERT INTO t_tenant VALUES(1,9999,1,9999);
         CREATE TABLE t_enterprise_role (ID,NAME,TENANT_ID,ENABLE_STATUS,OPERATER_STATUS);
         INSERT INTO t_enterprise_role VALUES(7,'演示',1,9999,1);
         CREATE TABLE tb_user_enterprise_role_tenant (TENANT_ID,USER_ID,ENTERPRISE_ROLE_ID);
         INSERT INTO tb_user_enterprise_role_tenant VALUES(1,81,7);
         CREATE TABLE tb_enterprise_role_menu_tenant (TENANT_ID,ENTERPRISE_ROLE_ID,ENTERPRISE_MENU_ID);
-        CREATE TABLE t_enterprise_menu (ID,CODE,ENABLE_STATUS,OPERATER_STATUS,VIEW_STATUS);
+        CREATE TABLE t_enterprise_menu (ID,CODE,ENABLE_STATUS,OPERATER_STATUS,VIEW_STATUS,NAME,PARENT_ID);
         CREATE TABLE t_staff (ID,TENANT_ID,BELONG_USER_ID,ENABLE_STATUS,OPERATER_STATUS,
             EXIST_WORK_STATUS,LOCK_STATUS,ROLE_STATUS,FULL_NAME,WORK_NUM,DEPT_NAME,EMPLOYMENT_METHOD,PHONES);
         INSERT INTO t_staff VALUES(51,1,81,9999,1,9999,7777,9999,'示例甲','A01','一部','全职','HIDDEN');
@@ -71,8 +65,7 @@ class MemoryDB:
             INSERT INTO t_project_{kind}_assets_work_time VALUES(1,1,10,31,'2026-01-02',5);
             """)
         for key, code in policy()["menu_codes"].items():
-            self.run("INSERT INTO t_enterprise_menu VALUES (?,?,9999,1,9999)", (int(key), code))
-            self.run("INSERT INTO tb_enterprise_auth_version_menu VALUES (11,?)", (int(key),))
+            self.run("INSERT INTO t_enterprise_menu VALUES (?,?,9999,1,9999,NULL,NULL)", (int(key), code))
         self.columns = {name: {r[1] for r in self.run(f"PRAGMA table_info({name})")}
                         for name, in self.run("SELECT name FROM sqlite_master WHERE type='table'")}
 
@@ -181,9 +174,14 @@ class ProjectTests(unittest.TestCase):
         self.fixture.run("UPDATE t_enterprise_role SET NAME='超级管理员'")
         self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 1)
         self.fixture.run("UPDATE t_enterprise_role SET TENANT_ID=0")
-        self.assertEqual(self.ask()["rowcount"], 1)
-        self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 2)
-        self.denied(self.ask("月度预算", ["月度合计"], role="enterprise_admin"))
+        self.denied(self.ask(role="enterprise_admin"))
+        rules = policy()["role_rules"]
+        with patch.dict(rules, shared_roles=[[0, 7]]):
+            self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 1)
+        with patch.dict(rules, shared_roles=[[0, 7]], all_project_roles=[[0, 7]]):
+            self.assertEqual(self.ask()["rowcount"], 1)
+            self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 2)
+            self.denied(self.ask("月度预算", ["月度合计"], role="enterprise_admin"))
 
     def test_budget_projection_and_month(self):
         self.fixture.grant(42, 240)
@@ -193,7 +191,10 @@ class ProjectTests(unittest.TestCase):
         self.denied(self.ask("月度预算", ["DATE"]))
         self.denied(self.ask("月度预算", ["实际人工费"]))
         self.fixture.grant(240)
-        self.denied(self.ask("月度预算", ["人员人工费"]))
+        self.assertEqual(self.ask("月度预算", ["人员人工费"])["data"], [{"人员人工费": 10}])
+        self.denied(self.ask("月度预算", ["项目名称"]))
+        self.denied(self.ask("月度预算", ["人员人工费"], where=[["项目编号",">","P00"]]))
+        self.denied(self.ask(fields=["项目总预算"]))
 
     def test_detail_must_be_unique(self):
         self.fixture.grant(42, 227)
@@ -202,7 +203,7 @@ class ProjectTests(unittest.TestCase):
         self.denied(self.ask("成果详情", ["成果证书号"], limit=1,
                              where=[["项目编号","=","P01"], ["成果名称","=","示例成果"]]))
 
-    def test_role_menu_package_and_staff(self):
+    def test_role_menu_and_project_identity(self):
         self.fixture.grant(42)
         self.denied(self.ask(role="guest"))
         for mutation in (
@@ -211,9 +212,7 @@ class ProjectTests(unittest.TestCase):
             "UPDATE tb_enterprise_role_menu_tenant SET TENANT_ID=2",
             "UPDATE tb_user_enterprise_role_tenant SET TENANT_ID=2",
             "UPDATE t_enterprise_role SET TENANT_ID=2",
-            "DELETE FROM tb_enterprise_auth_version_menu",
-            "UPDATE t_tenant SET ENTERPRISE_THALI_END_TIME='2000-01-02'",
-            "UPDATE t_staff SET LOCK_STATUS=9999", "UPDATE t_staff SET EXIST_WORK_STATUS=7777",
+            "UPDATE t_tenant SET VALID_STATUS=0", "UPDATE t_staff SET LOCK_STATUS=9999", "UPDATE t_staff SET EXIST_WORK_STATUS=7777",
             "UPDATE t_enterprise_menu SET OPERATER_STATUS=-1"):
             with self.subTest(mutation=mutation):
                 self.fixture.run("SAVEPOINT changed")
@@ -248,7 +247,8 @@ class ProjectTests(unittest.TestCase):
     def test_limit_order_and_truncation(self):
         self.fixture.grant(42)
         self.fixture.run("UPDATE t_enterprise_role SET NAME='超级管理员',TENANT_ID=0")
-        result = self.ask(fields=["项目总预算"], role="enterprise_admin", limit=1, order=["项目总预算", "DESC"])
+        with patch.dict(policy()["role_rules"], shared_roles=[[0, 7]], all_project_roles=[[0, 7]]):
+            result = self.ask(fields=["项目总预算"], role="enterprise_admin", limit=1, order=["项目总预算", "DESC"])
         self.assertTrue(result["truncated"])
         self.assertEqual(result["data"], [{"项目总预算": 800}])
         self.assertIn("仅展示", render_report(result))
