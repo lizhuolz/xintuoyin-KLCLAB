@@ -104,6 +104,7 @@ class SQLPermissions:
             f"Every business table must be restricted to TENANT_ID = {self.tenant_id}. "
             "For each table containing OPERATER_STATUS, enforce OPERATER_STATUS > 0. "
             "Only read-only SELECT queries are allowed; never query other schemas."
+            + (" " + self.menu_guard.hint() if getattr(self, "menu_guard", None) else "")
         )
 
     def project_hint(self):
@@ -111,6 +112,8 @@ class SQLPermissions:
             return "All valid projects in the current tenant are accessible."
         if not self.project_ids:
             return "No authorized projects. Return 'I do not know'."
+        if getattr(self, "menu_guard", None) is not None:
+            return "Only assigned projects are accessible. The server enforces project scope."
         return (
             "Only these project IDs and names are authorized: "
             + json.dumps(list(zip(self.project_ids, self.project_names)), ensure_ascii=False)
@@ -197,6 +200,8 @@ class SQLPermissions:
             raise SQLAccessDenied("SQL 包含无法验证权限的数据来源")
         if not tables:
             raise SQLAccessDenied("查询必须访问授权业务表")
+        guard = getattr(self, "menu_guard", None)
+        access = guard.authorize(tree, tables, table_columns, self) if guard else None
         for table in tables:
             name = table.name.lower()
             if table.db or table.catalog or name not in self.allowed_tables:
@@ -216,7 +221,13 @@ class SQLPermissions:
             if project_condition is not None:
                 conditions.append(project_condition)
             alias = table.alias_or_name
-            filtered = exp.select("*").from_(exp.Table(this=table.this.copy())).where(*conditions)
+            projection = ["*"]
+            if access is not None:
+                item = access[name]
+                projection = item.projection()
+                if item.row_filter is not None:
+                    conditions.append(item.row_filter.copy())
+            filtered = exp.select(*projection).from_(exp.Table(this=table.this.copy())).where(*conditions)
             replacement = filtered.subquery(alias=alias)
             if alias_node:
                 replacement.set("alias", alias_node.copy())

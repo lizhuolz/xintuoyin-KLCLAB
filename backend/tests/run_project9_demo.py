@@ -1,5 +1,6 @@
 """Run the chat graph against synthetic tenants and a local OpenAI-compatible model."""
 import json
+import re
 import os
 from pathlib import Path
 import sys
@@ -25,6 +26,8 @@ def main():
     url = os.getenv("PROJECT9_TEST_URL", "http://127.0.0.1:62272/v1")
     model = os.getenv("PROJECT9_TEST_MODEL", "Qwen3.5-27B")
     os.environ.update(XTY_SQL_PERMISSION_MODE="project9", OPENAI_API_BASE=url,
+                      CHAT_MODEL_TIMEOUT="180", CHAT_MODEL_TEMPERATURE="0",
+                      CHAT_MODEL_MAX_TOKENS="4096", DB_MAX_REVISE_ROUND="4",
                       OPENAI_BASE_URL=url, OPENAI_API_KEY="EMPTY")
     from openai import OpenAI
     from langchain_core.messages import HumanMessage, ToolMessage
@@ -33,6 +36,7 @@ def main():
     from utils.project_query import ProjectDB
     from utils.DB_vllm_32B import DB
     from utils.project_access import policy
+    from utils.typed_query import load_catalog
 
     fixture = MemoryDB()
     graph = build_graph().compile(interrupt_before=["chatbot_local", "sql_rag_fallback"])
@@ -41,10 +45,34 @@ def main():
 
     def initialize(db, *args):
         fixture.initialize(db)
-        db.client = OpenAI(base_url=url, api_key="EMPTY", timeout=60, max_retries=0)
+        db.selector_temperature = db.generate_temperature = db.revise_temperature = 0
+        db.selector_max_tokens = db.generate_max_tokens = 1024
+        schema = json.loads(Path(__file__).with_name("project9_schema.json").read_text(encoding="utf-8"))
+        db.detailed_comments = {name: {
+            "table_comment": table["label"],
+            "columns": [{"COLUMN_NAME": k, "COLUMN_COMMENT": col["label"], "COLUMN_TYPE": col["type"]}
+                        for k, col in table["columns"].items()]} for name, table in schema.items()}
+
+        def ddl(name):
+            import sqlglot
+            columns = ", ".join(
+                f"{sqlglot.exp.to_identifier(k, quoted=True).sql(dialect='mysql')} {col['type']} COMMENT '{col['label']}'"
+                for k, col in schema[name]["columns"].items())
+            return f"CREATE TABLE {name} ({columns}) COMMENT='{schema[name]['label']}'"
+
+        db._get_create_statement = ddl
+        db.semantic_catalog = load_catalog(db.table_columns)
+        db.client = OpenAI(base_url=url, api_key="EMPTY", timeout=180, max_retries=0)
         db.model_name = model
         db.extra_body = {"chat_template_kwargs": {"enable_thinking": False}}
 
+    expected_facts = {
+        42: ("P01", "示例项目", "800"),
+        179: ("示例甲", "一部", "6"),
+        198: ("设备", "5"),
+        207: ("软件", "5"),
+        240: ("10", "280"),
+    }
     failed = 0
     with patch.object(DB, "_init_mysql", side_effect=AssertionError("No MySQL in demo")), \
             patch.object(ProjectDB, "_initialize", initialize):
@@ -61,12 +89,22 @@ def main():
                     last = state["messages"][-1]
                     info.update(status=result.get("status"), reason=result.get("reason"), answer=last.content,
                                 source=last.response_metadata.get("source"))
-                    ok = (len(tools) == 1 and info["source"] == "project9" and info["status"] == info["expected"]
+                    info["result_rows"] = result.get("data")
+                    info["executed"] = bool(result.get("query_executed"))
+                    ok = (len(tools) == 1 and info["status"] == info["expected"]
                           and not state.get("sql_fallback_done"))
                     if allow:
-                        ok = ok and result.get("menu") == mid and expected in last.content and result["rowcount"] == 1
+                        facts = expected_facts.get(mid, (expected,))
+                        if mid == 250:
+                            facts = ("示例甲", "全职", "6") if expected == "全职" else (expected, "5")
+                        values = {str(v) for row in result.get("data", []) for v in row.values()}
+                        ok = (ok and info["executed"] and result["rowcount"] == 1
+                              and all(str(v) in values for v in facts)
+                              and all(re.search(r"(?<!\d)" + v + r"(?!\d)", last.content)
+                                      if v.isdigit() else v in last.content for v in facts))
                     else:
-                        ok = (ok and result.get("reason") == "missing_menu" and not result.get("data")
+                        ok = (ok and not info["executed"] and result.get("reason") in {"missing_menu", "field_denied"}
+                              and info["source"] == "project9" and not result.get("data")
                               and last.content == result.get("message"))
                     info["passed"] = bool(ok)
                 except Exception as exc:

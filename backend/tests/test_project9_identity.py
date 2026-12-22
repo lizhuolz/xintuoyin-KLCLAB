@@ -14,7 +14,7 @@ from test_sql_flow_integration import app_functions
 from utils.project_query import ProjectDB
 
 
-PLAN = {"view": "项目列表", "fields": ["项目名称"]}
+PLAN = "SELECT PROJECT_NAME AS `项目名称` FROM t_project"
 USER = {"tenant_id": 1, "staff_id": 51, "role": "user", "user_id": 81}
 
 
@@ -26,7 +26,7 @@ class Project9IdentityTests(unittest.TestCase):
         for context in (
             patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="project9"),
             patch.object(ProjectDB, "_initialize", lambda db, *a: self.fixture.initialize(db)),
-            patch("utils.project_query._plan", return_value=PLAN),
+            patch.object(ProjectDB, "select_table", return_value=["t_project"]), patch.object(ProjectDB, "generate_sql", return_value=PLAN),
         ):
             context.start()
             self.addCleanup(context.stop)
@@ -60,11 +60,11 @@ class Project9IdentityTests(unittest.TestCase):
         self.assertEqual(result["data"], [{"项目名称": "示例项目"}])
 
     def test_staff_reassignment_during_inference_rechecks_authenticated_user(self):
-        def reassign_after_initial_grant(*args):
+        def reassign_after_initial_grant(*args, **kwargs):
             self.reassign_staff()
             return PLAN
 
-        with patch("utils.project_query._plan", side_effect=reassign_after_initial_grant):
+        with patch.object(ProjectDB, "generate_sql", side_effect=reassign_after_initial_grant):
             self.assert_denied(self.invoke())
 
     def test_other_authenticated_user_cannot_use_staff_identity(self):

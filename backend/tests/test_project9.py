@@ -10,7 +10,7 @@ from agent.router import route_after_sql_answer
 from agent.sql_answer import make_sql_answer_node
 from agent.tools.db_operator import sql_tool
 from utils.project_access import policy
-from utils.project_query import ProjectDB, render_report
+from utils.project_query import ProjectDB
 
 
 class MemoryDB:
@@ -64,6 +64,11 @@ class MemoryDB:
             CREATE TABLE t_project_{kind}_assets_work_time (TENANT_ID,OPERATER_STATUS,PROJECT_ID,{key},DATE,R_D_HOUR);
             INSERT INTO t_project_{kind}_assets_work_time VALUES(1,1,10,31,'2026-01-02',5);
             """)
+        for table, in self.run("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            if table in policy()["tables"] and not any(
+                    row[1] == "ID" for row in self.run(f"PRAGMA table_info({table})")):
+                self.run(f"ALTER TABLE {table} ADD COLUMN ID INTEGER")
+                self.run(f"UPDATE {table} SET ID=rowid")
         for key, code in policy()["menu_codes"].items():
             self.run("INSERT INTO t_enterprise_menu VALUES (?,?,9999,1,9999,NULL,NULL)", (int(key), code))
         self.columns = {name: {r[1] for r in self.run(f"PRAGMA table_info({name})")}
@@ -77,7 +82,14 @@ class MemoryDB:
     def initialize(self, db):
         db.conn = self
         db.table_columns = self.columns
+        db.detailed_comments = {}
+        db.semantic_catalog = {}
+        db._known_database_tables = set(self.columns)
+        db._typed_contract = db._compiled_query = None
         db._load_project_access()
+
+    def ping(self, **options):
+        pass
 
     def cursor(self):
         conn = self.conn
@@ -91,6 +103,9 @@ class MemoryDB:
                 self.c.close()
 
             def execute(self, sql, args=None):
+                if args is None:
+                    import sqlglot
+                    sql = sqlglot.transpile(sql, read="mysql", write="sqlite")[0]
                 self.c.execute(sql.replace("%s", "?"), args or ())
                 self.description = self.c.description
 
@@ -109,157 +124,150 @@ def invoke_tool(question, role="user"):
     return json.loads(sql_tool.invoke({"question": question}, config={"configurable": {"sql_user": user}}))
 
 
-class ProjectTests(unittest.TestCase):
+class ProjectAgentTests(unittest.TestCase):
     def setUp(self):
-        self.fixture = MemoryDB()
-        self.addCleanup(self.fixture.conn.close)
-        for context in (patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="project9"),
-                        patch.object(ProjectDB, "_initialize", lambda db, *a: self.fixture.initialize(db))):
+        self.m = MemoryDB()
+        self.addCleanup(self.m.conn.close)
+        self.m.grant(42)
+        for context in (
+            patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="project9"),
+            patch.object(ProjectDB, "_initialize", lambda db, *a: self.m.initialize(db)),
+        ):
             context.start()
             self.addCleanup(context.stop)
 
-    def ask(self, name="项目列表", fields=None, role="user", **kwargs):
-        plan = dict(view=name, fields=fields if fields is not None else ["项目名称"], **kwargs)
-        with patch("utils.project_query._plan", return_value=plan):
-            return invoke_tool("测试", role)
+    def ask(self, sql, question="统计", role="user"):
+        with patch.object(ProjectDB, "select_table", return_value=["t_project"]), \
+                patch.object(ProjectDB, "generate_sql", return_value=sql):
+            return invoke_tool(question, role)
 
     def denied(self, result):
         self.assertEqual(result["status"], "denied", result)
-        self.assertFalse(result["Access_check"])
+        self.assertIs(result["project9"], True)
+        self.assertIs(result["Access_check"], False)
+        self.assertNotIn("query_executed", result)
         self.assertNotIn("data", result)
-        tool = ToolMessage(content=json.dumps(result), name="sql_tool", tool_call_id="t")
-        state = {"messages": [tool]}
+        message = ToolMessage(content=json.dumps(result), name="sql_tool", tool_call_id="1")
+        state = {"messages": [message]}
         self.assertEqual(route_after_sql_answer(state), "end")
-        self.assertEqual(make_sql_answer_node()(state)["messages"][0].content, result["message"])
+        reply = make_sql_answer_node()(state)["messages"][-1]
+        self.assertEqual(reply.content, result["message"])
 
-    def test_all_views_and_missing_grants(self):
-        samples = {"成果名称": "示例成果", "验收时间": "2026-01-02", "报告标题": "示例报告"}
-        for name, view in policy()["views"].items():
-            with self.subTest(name=name):
-                mid = view["menu"]
-                filters = [["项目编号", "=", "P01"]]
-                if "detail_keys" in view:
-                    key = view["detail_keys"][0]
-                    filters.append([key, "=", samples[key]])
-                self.fixture.grant(*({mid} if mid == 250 else {42, mid}))
-                result = self.ask(name, list(view["fields"]), where=filters)
+    def public_admin(self):
+        self.m.run("UPDATE t_enterprise_role SET TENANT_ID=0, ID=1, NAME='超级管理员'")
+        for table in ("tb_user_enterprise_role_tenant", "tb_enterprise_role_menu_tenant"):
+            self.m.run(f"UPDATE {table} SET ENTERPRISE_ROLE_ID=1")
+
+    def test_public_admin_requires_session_and_binding(self):
+        sql = "SELECT PROJECT_NAME FROM t_project ORDER BY ID"
+        self.m.run("UPDATE t_enterprise_role SET NAME='超级管理员'")
+        self.assertEqual(self.ask(sql, role="enterprise_admin")["rowcount"], 1)
+        self.public_admin()
+        self.assertEqual(self.ask(sql)["rowcount"], 1)
+        self.m.run("DELETE FROM t_project_user")
+        self.denied(self.ask(sql))
+        result = self.ask(sql, role="enterprise_admin")
+        self.assertEqual(result["data"], [{"PROJECT_NAME": "示例项目"}, {"PROJECT_NAME": "其他项目"}])
+        self.denied(self.ask("SELECT DATE FROM t_project_budget", role="enterprise_admin"))
+        self.m.run("UPDATE t_staff SET BELONG_USER_ID=82 WHERE ID=51")
+        self.denied(self.ask(sql, role="enterprise_admin"))
+
+    def test_admin_membership_cannot_override_tenant_or_fields(self):
+        self.m.grant(42, 179)
+        self.public_admin()
+        self.denied(self.ask("SELECT PHONES FROM t_staff", role="enterprise_admin"))
+        result = self.ask("SELECT R_D_HOUR FROM t_project_user_r_d_time", role="enterprise_admin")
+        self.assertEqual(result["data"], [{"R_D_HOUR": 6}])
+        self.m.run("UPDATE tb_enterprise_role_menu_tenant SET TENANT_ID=2")
+        self.denied(self.ask("SELECT PROJECT_NAME FROM t_project", role="enterprise_admin"))
+
+    def test_all_menu_pairs_with_real_sql(self):
+        join = " JOIN t_project p ON p.ID=d.PROJECT_ID WHERE p.PROJECT_RESEARCH_SERIAL_NO='P01'"
+        cases = [
+            (42, "项目", "SELECT PROJECT_NAME FROM t_project", "示例项目"),
+            (179, "人员工时", "SELECT DEPT_NAME FROM t_staff", "一部"),
+            (198, "固定资产工时", "SELECT NAME FROM t_fixed_assets", "设备"),
+            (207, "无形资产工时", "SELECT NAME FROM t_intangible_assets", "软件"),
+            (227, "成果", "SELECT d.CERTIFICATE_NO FROM t_project_results d" + join
+             + " AND d.NAME='示例成果'", "C01"),
+            (231, "验收", "SELECT d.ACCEPTANCE_CONCLUSION FROM t_project_acceptance d" + join
+             + " AND d.ACCEPTANCE_TIME='2026-01-02'", "通过"),
+            (235, "其他文件", "SELECT d.REPORT_REMARK FROM t_project_other d" + join
+             + " AND d.REPORT_TITLE='示例报告'", "示例备注"),
+            (240, "月度预算", "SELECT d.PERSONNEL_LABOR_COSTS FROM t_project_budget d" + join, 10),
+            (250, "工时分摊", "SELECT EMPLOYMENT_METHOD FROM t_staff", "全职"),
+            (250, "工时分摊", "SELECT NAME FROM t_fixed_assets", "设备"),
+            (250, "工时分摊", "SELECT NAME FROM t_intangible_assets", "软件"),
+        ]
+        all_ids = {int(mid) for mid in policy()["menu_codes"]}
+        self.assertEqual({item[0] for item in cases}, all_ids)
+        for mid, question, sql, value in cases:
+            with self.subTest(menu=mid, sql=sql):
+                self.m.grant(mid)
+                result = self.ask(sql, question)
                 self.assertEqual(result["status"], "ok", result)
-                self.assertEqual(result["rowcount"], 1)
-                self.assertEqual(result["data"][0]["项目名称"], "示例项目")
-                self.assertEqual(result["menu"], mid)
-                self.fixture.grant(*(int(k) for k in policy()["menu_codes"] if int(k) != mid))
-                result = self.ask(name, list(view["fields"]), where=filters)
-                self.denied(result)
-                self.assertEqual(result.get("reason"), "missing_menu")
+                self.assertTrue(result["query_executed"])
+                self.assertNotIn("project9", result)
+                self.assertNotIn("executed_sql", result)
+                self.assertEqual([list(row.values()) for row in result["data"]], [[value]])
+                self.m.grant(*(all_ids - {mid}))
+                self.denied(self.ask(sql, question))
 
-    def test_fields_isolated_even_with_both_grants(self):
-        self.fixture.grant(42, 179, 250)
-        for view, allowed, blocked in (("人员工时表", "部门", "聘用方式"), ("人员研发工时分摊", "聘用方式", "部门")):
-            self.assertEqual(self.ask(view, [allowed])["rowcount"], 1)
-            for bad in (blocked, "PHONES", "手机号", "ID", "*", "工资"):
-                self.denied(self.ask(view, [bad]))
-                self.denied(self.ask(view, ["姓名"], where=[[bad, "=", "x"]]))
-                self.denied(self.ask(view, ["姓名"], order=[bad, "ASC"]))
+    def test_contexts_never_grant_another_menu(self):
+        self.m.grant(42, 179, 250)
+        for context, allowed, blocked in (("工时表", "DEPT_NAME", "EMPLOYMENT_METHOD"),
+                                          ("研发工时分摊", "EMPLOYMENT_METHOD", "DEPT_NAME")):
+            self.assertEqual(self.ask(f"SELECT {allowed} FROM t_staff", context)["rowcount"], 1)
+            for expr in (f"SELECT {blocked} FROM t_staff", f"SELECT FULL_NAME FROM t_staff ORDER BY {blocked}",
+                         f"SELECT FULL_NAME FROM t_staff WHERE {blocked} IS NOT NULL"):
+                self.denied(self.ask(expr, context))
 
-    def test_tenant_membership_and_soft_delete(self):
-        self.fixture.grant(42, 179)
-        self.assertEqual(self.ask()["data"], [{"项目名称": "示例项目"}])
-        self.assertEqual(self.ask("人员工时表", ["研发工时"])["data"], [{"研发工时": 6}])
-        self.fixture.run("DELETE FROM t_project_user")
-        self.denied(self.ask())
-
-    def test_live_admin_requires_login_role_and_grants(self):
-        self.fixture.grant(42)
-        self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 1)
-        self.fixture.run("UPDATE t_enterprise_role SET NAME='超级管理员'")
-        self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 1)
-        self.fixture.run("UPDATE t_enterprise_role SET TENANT_ID=0")
-        self.denied(self.ask(role="enterprise_admin"))
-        rules = policy()["role_rules"]
-        with patch.dict(rules, shared_roles=[[0, 7]]):
-            self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 1)
-        with patch.dict(rules, shared_roles=[[0, 7]], all_project_roles=[[0, 7]]):
-            self.assertEqual(self.ask()["rowcount"], 1)
-            self.assertEqual(self.ask(role="enterprise_admin")["rowcount"], 2)
-            self.denied(self.ask("月度预算", ["月度合计"], role="enterprise_admin"))
-
-    def test_budget_projection_and_month(self):
-        self.fixture.grant(42, 240)
-        self.assertEqual(self.ask(fields=["项目总预算"])["data"], [{"项目总预算": 800}])
-        self.assertEqual(self.ask("月度预算", ["月度合计"], where=[["预算月份","=","2026-01"]])["data"],
-                         [{"月度合计": 280}])
-        self.denied(self.ask("月度预算", ["DATE"]))
-        self.denied(self.ask("月度预算", ["实际人工费"]))
-        self.fixture.grant(240)
-        self.assertEqual(self.ask("月度预算", ["人员人工费"])["data"], [{"人员人工费": 10}])
-        self.denied(self.ask("月度预算", ["项目名称"]))
-        self.denied(self.ask("月度预算", ["人员人工费"], where=[["项目编号",">","P00"]]))
-        self.denied(self.ask(fields=["项目总预算"]))
-
-    def test_detail_must_be_unique(self):
-        self.fixture.grant(42, 227)
-        self.denied(self.ask("成果详情", ["成果证书号"]))
-        self.fixture.run("INSERT INTO t_project_results SELECT * FROM t_project_results")
-        self.denied(self.ask("成果详情", ["成果证书号"], limit=1,
-                             where=[["项目编号","=","P01"], ["成果名称","=","示例成果"]]))
-
-    def test_role_menu_and_project_identity(self):
-        self.fixture.grant(42)
-        self.denied(self.ask(role="guest"))
+    def test_invalid_or_reassigned_login_denied(self):
+        sql = "SELECT PROJECT_NAME FROM t_project"
+        self.denied(self.ask(sql, role="guest"))
         for mutation in (
-            "UPDATE t_enterprise_role SET ENABLE_STATUS=0",
-            "UPDATE t_enterprise_menu SET CODE='other'",
-            "UPDATE tb_enterprise_role_menu_tenant SET TENANT_ID=2",
-            "UPDATE tb_user_enterprise_role_tenant SET TENANT_ID=2",
-            "UPDATE t_enterprise_role SET TENANT_ID=2",
-            "UPDATE t_tenant SET VALID_STATUS=0", "UPDATE t_staff SET LOCK_STATUS=9999", "UPDATE t_staff SET EXIST_WORK_STATUS=7777",
-            "UPDATE t_enterprise_menu SET OPERATER_STATUS=-1"):
+                "UPDATE t_enterprise_role SET ENABLE_STATUS=0",
+                "UPDATE t_enterprise_menu SET CODE='other'",
+                "UPDATE tb_enterprise_role_menu_tenant SET TENANT_ID=2",
+                "UPDATE tb_user_enterprise_role_tenant SET TENANT_ID=2",
+                "UPDATE t_enterprise_role SET TENANT_ID=2",
+                "UPDATE t_tenant SET VALID_STATUS=0",
+                "UPDATE t_staff SET LOCK_STATUS=9999",
+                "UPDATE t_staff SET EXIST_WORK_STATUS=7777",
+                "UPDATE t_enterprise_menu SET OPERATER_STATUS=-1"):
             with self.subTest(mutation=mutation):
-                self.fixture.run("SAVEPOINT changed")
-                self.fixture.run(mutation)
-                self.denied(self.ask())
-                self.fixture.run("ROLLBACK TO changed")
-                self.fixture.run("RELEASE changed")
+                self.m.run("SAVEPOINT changed")
+                self.m.run(mutation)
+                self.denied(self.ask(sql))
+                self.m.run("ROLLBACK TO changed")
+                self.m.run("RELEASE changed")
 
-    def test_parameters_and_invalid_requests(self):
-        self.fixture.grant(42)
-        self.assertEqual(self.ask(where=[["项目名称","=","示例'或'其他"]])["status"], "empty")
-        for data in ({"where":[["项目编号","LIKE","%"]]}, {"fields":["*"]}, {"limit":True},
-                     {"order":["项目名称","invalid"]}, {"sql":"SELECT 1"}, {"view2":"预算"}):
-            self.denied(self.ask(**data))
-        self.denied(ProjectDB(tenant_id=1, staff_id=51, authenticated_user_id=81).execute_sql("SELECT 1"))
+    def test_revocation_between_generation_and_execution(self):
+        for mutation in ["DELETE FROM tb_enterprise_role_menu_tenant", "DELETE FROM t_project_user"]:
+            with self.subTest(mutation=mutation):
+                self.m.run("SAVEPOINT changed")
 
-    def test_revocation_during_inference(self):
-        self.fixture.grant(42)
-        def revoke(*args):
-            self.fixture.grant()
-            return {"view":"项目列表","fields":["项目名称"]}
-        with patch("utils.project_query._plan", side_effect=revoke):
-            self.denied(invoke_tool("项目"))
+                def revoke(*args, **kwargs):
+                    self.m.run(mutation)
+                    return "SELECT PROJECT_NAME FROM t_project"
 
-    def test_errors_do_not_fall_back(self):
-        self.fixture.grant(42)
-        with patch("utils.project_query._plan", side_effect=ValueError):
-            self.denied(invoke_tool("项目"))
+                with patch.object(ProjectDB, "select_table", return_value=["t_project"]), \
+                        patch.object(ProjectDB, "generate_sql", side_effect=revoke):
+                    self.denied(invoke_tool("项目"))
+                self.m.run("ROLLBACK TO changed")
+                self.m.run("RELEASE changed")
+
+    def test_unknown_mode_and_query_failure_stop(self):
         with patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="typo"):
             self.denied(invoke_tool("项目"))
+        with patch.object(ProjectDB, "select_table", side_effect=ValueError):
+            self.denied(invoke_tool("项目"))
 
-    def test_limit_order_and_truncation(self):
-        self.fixture.grant(42)
-        self.fixture.run("UPDATE t_enterprise_role SET NAME='超级管理员',TENANT_ID=0")
-        with patch.dict(policy()["role_rules"], shared_roles=[[0, 7]], all_project_roles=[[0, 7]]):
-            result = self.ask(fields=["项目总预算"], role="enterprise_admin", limit=1, order=["项目总预算", "DESC"])
-        self.assertTrue(result["truncated"])
-        self.assertEqual(result["data"], [{"项目总预算": 800}])
-        self.assertIn("仅展示", render_report(result))
-
-    def test_render_limited_output(self):
-        self.fixture.grant(42)
-        self.fixture.run("UPDATE t_project SET PROJECT_NAME='<b>|abc' WHERE ID=10")
-        report = self.ask()
-        self.assertIn("&lt;b&gt;",render_report(report))
-        self.assertNotIn("<b>",render_report(report))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_generation_retry_keeps_guard(self):
+        sql = ["SELECT ID AS 项目编号, PROJECT_NAME FROM t_project",
+               "SELECT PROJECT_RESEARCH_SERIAL_NO AS 项目编号, PROJECT_NAME FROM t_project"]
+        with patch.object(ProjectDB, "select_table", return_value=["t_project"]), \
+                patch.object(ProjectDB, "generate_sql", side_effect=sql) as model:
+            result = invoke_tool("查询项目编号和名称")
+            self.assertEqual(model.call_count, 2)
+            self.assertEqual(result["data"][0]["项目编号"], "P01")

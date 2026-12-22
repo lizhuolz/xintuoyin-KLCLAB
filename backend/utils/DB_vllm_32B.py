@@ -679,6 +679,9 @@ class DB:
         try:
             restricted_sql = self.permissions.restrict_sql(sql, self.table_columns)
             if validate_generated:
+                guard = vars(self.permissions).get("menu_guard")
+                if guard and guard.generation_error:
+                    return {"error": guard.generation_error, "error_type": "identifier_mismatch"}
                 from utils.sql_generation_checks import validate_optional_scope_filters, validate_independent_staff_metrics, validate_requested_literals, validate_optional_time_filters, validate_project_absence_grain, validate_entity_identity_projection
                 validate_requested_literals(sql, source_question)
                 validate_optional_time_filters(sql)
@@ -693,6 +696,11 @@ class DB:
                 cur.execute(restricted_sql)
                 fields = [desc[0] for desc in cur.description]
                 rows = cur.fetchmany(1001)
+                guard = vars(self.permissions).get("menu_guard")
+                if guard and guard.hidden_indexes:
+                    visible = [i for i in range(len(fields)) if i not in guard.hidden_indexes]
+                    fields = [fields[i] for i in visible]
+                    rows = [tuple(row[i] for i in visible) for row in rows]
                 truncated = len(rows) > 1000
                 data = [dict(zip(fields, row)) for row in rows[:1000]]
                 result = {"status": "ok" if data else "empty", "rowcount": len(data),
@@ -706,6 +714,9 @@ class DB:
                         getattr(self,'_compiled_query',None),codes)
                 return result
         except SQLAccessDenied as exc:
+            if vars(self.permissions).get("menu_guard") is not None and hasattr(exc, "reason"):
+                return {"status": "denied", "Access_check": False, "project9": True,
+                        "reason": exc.reason, "message": str(exc)}
             # The guard still rejects the SQL before any database execution. A
             # parser failure is a generation error, so retry through the same guard.
             from sqlglot.errors import SqlglotError

@@ -84,7 +84,7 @@ class FourTableGrants(unittest.TestCase):
         with self.assertRaises(SQLAccessDenied):
             self.grants()
 
-    def test_unconfirmed_global_role_does_not_grant(self):
+    def test_other_unconfirmed_global_role_does_not_grant(self):
         self.run("UPDATE t_enterprise_role SET NAME='超级管理员' WHERE ID=7")
         self.assertFalse(self.grants().all_projects_eligible)
         self.run("UPDATE t_enterprise_role SET TENANT_ID=0 WHERE ID=7")
@@ -117,7 +117,7 @@ class ProjectIdentityGuard(unittest.TestCase):
         user = {"role": "user", "tenant_id": 1, "staff_id": 51, "permission_ids": [42]}
         with patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="project9"), \
                 patch.object(ProjectDB, "_initialize", lambda db, *args: fixture.initialize(db)), \
-                patch("utils.project_query._plan", return_value={"view": "项目列表", "fields": ["项目名称"]}):
+                patch.object(ProjectDB, "select_table", return_value=["t_project"]), patch.object(ProjectDB, "generate_sql", return_value="SELECT PROJECT_NAME FROM t_project"):
             for extra, expected in (({}, "denied"), ({"user_id": 82}, "denied"), ({"user_id": 81}, "ok")):
                 scope = dict(user, **extra)
                 raw = sql_tool.invoke({"question": "项目"}, config={"configurable": {"sql_user": scope}})

@@ -1,0 +1,496 @@
+{
+  "t_project": {
+    "label": "项目表",
+    "columns": {
+      "CREATE_TIME": {
+        "type": "datetime",
+        "label": "创建日期时间"
+      },
+      "END_DATE": {
+        "type": "date",
+        "label": "项目结束日期"
+      },
+      "GENERAL_BUDGET": {
+        "type": "decimal(15,5)",
+        "label": "项目总预算"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_MANAGER_NAMES": {
+        "type": "varchar(512)",
+        "label": "项目负责人姓名"
+      },
+      "PROJECT_NAME": {
+        "type": "varchar(255)",
+        "label": "项目名称"
+      },
+      "PROJECT_RESEARCH_SERIAL_NO": {
+        "type": "varchar(128)",
+        "label": "项目研发聚合编号"
+      },
+      "PROJECT_STATUS": {
+        "type": "int",
+        "label": "项目状态"
+      },
+      "PROJECT_TYPE": {
+        "type": "bigint",
+        "label": "项目类型"
+      },
+      "START_DATE": {
+        "type": "date",
+        "label": "项目开始日期"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_user": {
+    "label": "项目-人员表",
+    "columns": {
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "STAFF_ID": {
+        "type": "bigint",
+        "label": "员工编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_staff": {
+    "label": "员工表",
+    "columns": {
+      "BELONG_USER_ID": {
+        "type": "bigint",
+        "label": "所属用户编号"
+      },
+      "DEPT_NAME": {
+        "type": "varchar(255)",
+        "label": "部门名称"
+      },
+      "EMPLOYMENT_METHOD": {
+        "type": "int",
+        "label": "聘用方式"
+      },
+      "ENABLE_STATUS": {
+        "type": "int",
+        "label": "启用状态"
+      },
+      "EXIST_WORK_STATUS": {
+        "type": "int",
+        "label": "在职状态"
+      },
+      "FULL_NAME": {
+        "type": "varchar(128)",
+        "label": "姓名"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "LOCK_STATUS": {
+        "type": "int",
+        "label": "锁定状态"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PHONES": {
+        "type": "varchar(16)",
+        "label": "电话"
+      },
+      "ROLE_STATUS": {
+        "type": "int",
+        "label": "角色状态"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      },
+      "WORK_NUM": {
+        "type": "varchar(32)",
+        "label": "工号"
+      }
+    }
+  },
+  "t_project_user_r_d_time": {
+    "label": "项目-人员研发工时表",
+    "columns": {
+      "DATE": {
+        "type": "date",
+        "label": "日期"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "R_D_HOUR": {
+        "type": "decimal(5,2)",
+        "label": "研发小时数"
+      },
+      "STAFF_ID": {
+        "type": "bigint",
+        "label": "员工编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_fixed_assets": {
+    "label": "项目-固定资产关联表",
+    "columns": {
+      "FIXED_ASSETS_ID": {
+        "type": "bigint",
+        "label": "固定资产编号"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_fixed_assets": {
+    "label": "固定资产表",
+    "columns": {
+      "CODE": {
+        "type": "varchar(255)",
+        "label": "资产编码"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "NAME": {
+        "type": "varchar(255)",
+        "label": "资产名称"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_fixed_assets_work_time": {
+    "label": "项目-固定资产工时表",
+    "columns": {
+      "DATE": {
+        "type": "date",
+        "label": "日期"
+      },
+      "FIXED_ASSETS_ID": {
+        "type": "bigint",
+        "label": "固定资产编号"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "R_D_HOUR": {
+        "type": "decimal(5,2)",
+        "label": "研发小时数"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_intangible_assets": {
+    "label": "项目-无形资产关联表",
+    "columns": {
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "INTANGIBLE_ASSETS_ID": {
+        "type": "bigint",
+        "label": "无形资产编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_intangible_assets": {
+    "label": "无形资产表",
+    "columns": {
+      "CODE": {
+        "type": "varchar(255)",
+        "label": "资产编码"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "NAME": {
+        "type": "varchar(255)",
+        "label": "资产名称"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_intangible_assets_work_time": {
+    "label": "项目-无形资产工时表",
+    "columns": {
+      "DATE": {
+        "type": "date",
+        "label": "日期"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "INTANGIBLE_ASSETS_ID": {
+        "type": "bigint",
+        "label": "无形资产编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "R_D_HOUR": {
+        "type": "decimal(5,2)",
+        "label": "研发小时数"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_budget": {
+    "label": "项目-预算表",
+    "columns": {
+      "COMMISSION_R_D_FEE": {
+        "type": "decimal(15,5)",
+        "label": "委托研发费用"
+      },
+      "DATE": {
+        "type": "date",
+        "label": "日期"
+      },
+      "DIRECT_INVESTMENT_COST": {
+        "type": "decimal(15,5)",
+        "label": "直接投入费"
+      },
+      "FIXED_ASSETS_DEPRECIATION_FEE": {
+        "type": "decimal(15,5)",
+        "label": "固定资产折旧费"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "INTANGIBLE_ASSETS_AMORTIZATION_FEE": {
+        "type": "decimal(15,5)",
+        "label": "无形资产摊销费"
+      },
+      "NEW_PRODUCT_DESIGN_FEE": {
+        "type": "decimal(15,5)",
+        "label": "新产品设计费"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "OTHER_RELATED_FEE": {
+        "type": "decimal(15,5)",
+        "label": "其他相关费用"
+      },
+      "PERSONNEL_LABOR_COSTS": {
+        "type": "decimal(15,5)",
+        "label": "人员人工费"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_results": {
+    "label": "项目-成果表",
+    "columns": {
+      "CERTIFICATE_NO": {
+        "type": "varchar(64)",
+        "label": "成果证书号"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "NAME": {
+        "type": "varchar(255)",
+        "label": "成果名称"
+      },
+      "OBTAIN_TIME": {
+        "type": "date",
+        "label": "获得时间"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      },
+      "TYPE": {
+        "type": "int",
+        "label": "成果类型"
+      }
+    }
+  },
+  "t_project_acceptance": {
+    "label": "项目-结题验收表",
+    "columns": {
+      "ACCEPTANCE_CONCLUSION": {
+        "type": "varchar(2000)",
+        "label": "验收结论"
+      },
+      "ACCEPTANCE_CONTENT": {
+        "type": "varchar(2000)",
+        "label": "验收内容"
+      },
+      "ACCEPTANCE_FULL_NAME": {
+        "type": "varchar(255)",
+        "label": "验收人员"
+      },
+      "ACCEPTANCE_TIME": {
+        "type": "date",
+        "label": "验收时间"
+      },
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  },
+  "t_project_other": {
+    "label": "项目-其他表",
+    "columns": {
+      "ID": {
+        "type": "bigint",
+        "label": "编号"
+      },
+      "OPERATER_STATUS": {
+        "type": "int",
+        "label": "操作状态"
+      },
+      "PROJECT_ID": {
+        "type": "bigint",
+        "label": "项目编号"
+      },
+      "REPORT_REMARK": {
+        "type": "varchar(2000)",
+        "label": "报告备注"
+      },
+      "REPORT_TIME": {
+        "type": "date",
+        "label": "报告日期"
+      },
+      "REPORT_TITLE": {
+        "type": "varchar(255)",
+        "label": "报告标题"
+      },
+      "TENANT_ID": {
+        "type": "bigint",
+        "label": "租户编号"
+      }
+    }
+  }
+}

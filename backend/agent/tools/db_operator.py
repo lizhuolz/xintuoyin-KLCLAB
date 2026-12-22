@@ -60,9 +60,13 @@ def sql_tool(question: str, config: RunnableConfig) -> str:
     finally:
         if db is not None:
             db.close()
-    if os.getenv("XTY_SQL_PERMISSION_MODE", "legacy") != "legacy" and not answer.get("project9"):
-        # Initialization and grant failures must not trigger knowledge-base fallback.
-        answer = {"project9": True, "status": "denied", "Access_check": False,
-                  "message": "未取得有效的项目查询授权，未返回数据。"}
+    if os.getenv("XTY_SQL_PERMISSION_MODE", "legacy") != "legacy":
+        # Successful results use the normal SQL answer node. All unsuccessful
+        # protected requests terminate here without a second tool or RAG query.
+        if answer.get("status") not in ("ok", "empty") and not answer.get("project9"):
+            failed = answer.get("status") == "error"
+            answer = {"project9": True, "status": "denied", "Access_check": False,
+                      "reason": "query_failed" if failed else "access_denied",
+                      "message": "数据库查询未完成。" if failed else "当前身份未取得有效的查询授权。"}
     return json.dumps(answer, ensure_ascii=False, default=str)
     

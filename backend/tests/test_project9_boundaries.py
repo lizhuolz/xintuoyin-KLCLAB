@@ -1,141 +1,141 @@
-"""Offline numeric and calendar-day boundaries for the project9 compiler."""
-import os
+"""Exercise SQL structures, field lineage, business scope and calendar grain."""
 import unittest
 from unittest.mock import patch
 
-from test_project9 import MemoryDB, invoke_tool
+from test_project9 import MemoryDB
 from utils.project_query import ProjectDB
 
 
 class ProjectQueryBoundaryTests(unittest.TestCase):
     def setUp(self):
-        self.fixture = MemoryDB()
-        self.addCleanup(self.fixture.conn.close)
-        # MySQL compares DECIMAL columns numerically with bound strings. The
-        # original fixture has no declared types, so add SQLite numeric affinity
-        # before asserting numeric comparison results through the real compiler.
-        self._numeric_columns("t_project", {"GENERAL_BUDGET"})
-        self._numeric_columns("t_project_budget", {"PERSONNEL_LABOR_COSTS"})
-        self._numeric_columns("t_project_user_r_d_time", {"R_D_HOUR"})
-        self.fixture.grant(42, 179, 240)
-        for context in (
-            patch.dict(os.environ, XTY_SQL_PERMISSION_MODE="project9"),
-            patch.object(ProjectDB, "_initialize", lambda db, *a: self.fixture.initialize(db)),
-        ):
-            context.start()
-            self.addCleanup(context.stop)
+        self.m = MemoryDB()
+        self.addCleanup(self.m.conn.close)
+        self.m.grant(42, 179, 198, 207, 227, 231, 235, 240, 250)
+        with patch.object(ProjectDB, "_initialize", lambda db, *a: self.m.initialize(db)):
+            self.db = ProjectDB(tenant_id=1, staff_id=51, authenticated_user_id=81)
+        self.query = self.db.execute_sql
 
-    def _numeric_columns(self, table, numeric):
-        names = [row[1] for row in self.fixture.run(f'PRAGMA table_info("{table}")')]
-        definitions = ", ".join(
-            f'"{name}" NUMERIC' if name in numeric else f'"{name}"' for name in names
-        )
-        self.fixture.run(f'ALTER TABLE "{table}" RENAME TO "{table}_untyped"')
-        self.fixture.run(f'CREATE TABLE "{table}" ({definitions})')
-        self.fixture.run(f'INSERT INTO "{table}" SELECT * FROM "{table}_untyped"')
-        self.fixture.run(f'DROP TABLE "{table}_untyped"')
-
-    def _ask(self, view, fields, where, **options):
-        plan = dict(view=view, fields=fields, where=where, **options)
-        with patch("utils.project_query._plan", return_value=plan):
-            return invoke_tool("边界测试")
-
-    def _assert_denied(self, result):
-        self.assertEqual(result["status"], "denied", result)
-        self.assertFalse(result["Access_check"])
+    def rejected(self, sql):
+        result = self.query(sql)
+        self.assertEqual(result.get("status"), "denied", (sql, result))
         self.assertNotIn("data", result)
+        self.assertNotIn("query_executed", result)
 
-    def test_finite_json_decimal_budget_filters(self):
-        self.fixture.run("UPDATE t_project SET GENERAL_BUDGET=800.25 WHERE ID=10")
-        self.fixture.run("UPDATE t_project_budget SET PERSONNEL_LABOR_COSTS=10.25")
-        for view, key, threshold, expected in (
-            ("项目列表", "项目总预算", 800.125, 800.25),
-            ("月度预算", "人员人工费", 10.125, 10.25),
-        ):
-            with self.subTest(view=view):
-                result = self._ask(view, [key], [[key, ">", threshold]])
-                self.assertEqual(result["status"], "ok", result)
-                self.assertEqual(result["data"], [{key: expected}])
+    def rows(self, sql):
+        result = self.query(sql)
+        self.assertIn(result.get("status"), ("empty", "ok"), (sql, result))
+        self.assertNotIn("executed_sql", result)
+        self.assertTrue(result["query_executed"])
+        return [tuple(row.values()) for row in result["data"]]
 
-    def test_finite_json_decimal_hour_filters(self):
-        self.fixture.run("UPDATE t_project_user_r_d_time SET R_D_HOUR=6.25 WHERE STAFF_ID=51")
-        for operator, threshold in (("=", 6.25), (">", 6.125), ("<", 6.375), (">", -0.125)):
-            with self.subTest(operator=operator, threshold=threshold):
-                result = self._ask("人员工时表", ["研发工时"], [["研发工时", operator, threshold]])
-                self.assertEqual(result["status"], "ok", result)
-                self.assertEqual(result["data"], [{"研发工时": 6.25}])
+    def test_business_queries_not_limited_to_templates(self):
+        for sql, expected in [
+            ("SELECT PROJECT_STATUS, SUM(GENERAL_BUDGET) b FROM t_project GROUP BY PROJECT_STATUS "
+             "HAVING SUM(GENERAL_BUDGET)>0 ORDER BY b DESC LIMIT 2", [(1, 800)]),
+            ("WITH x AS (SELECT PROJECT_TYPE k, COUNT(*) n FROM t_project GROUP BY PROJECT_TYPE) "
+             "SELECT k,n FROM x WHERE n>0", [(2, 1)]),
+            ("SELECT PROJECT_NAME, DENSE_RANK() OVER (ORDER BY GENERAL_BUDGET DESC) r FROM t_project",
+             [("示例项目", 1)]),
+            ("SELECT p.PROJECT_NAME FROM t_project p WHERE EXISTS "
+             "(SELECT 1 FROM t_project_user u WHERE u.PROJECT_ID=p.ID)", [("示例项目",)]),
+            ("SELECT PROJECT_NAME FROM t_project UNION ALL SELECT PROJECT_NAME FROM t_project "
+             "WHERE TENANT_ID=2", [("示例项目",)]),
+            ("SELECT p.PROJECT_NAME,SUM(w.R_D_HOUR) FROM t_project p "
+             "JOIN t_project_user_r_d_time w ON w.PROJECT_ID=p.ID GROUP BY p.PROJECT_NAME",
+             [("示例项目", 6)]),
+            ("SELECT COUNT(DISTINCT STAFF_ID) FROM t_project_user", [(1,)]),
+        ]:
+            with self.subTest(sql=sql):
+                self.assertEqual(self.rows(sql), expected)
 
-    def test_nonfinite_and_boolean_filter_values_still_denied(self):
-        for view, key in (("项目列表", "项目总预算"), ("月度预算", "人员人工费"), ("人员工时表", "研发工时")):
-            for value in (float("nan"), float("inf"), -float("inf"), True, False):
-                with self.subTest(view=view, value=value):
-                    self._assert_denied(self._ask(view, [key], [[key, ">", value]]))
+    def test_private_key_hidden_in_rows_and_result_metadata(self):
+        for sql in (
+                "SELECT ID AS secret, PROJECT_NAME FROM t_project ORDER BY ID",
+                "SELECT DISTINCT PROJECT_NAME, ID FROM t_project",
+                "WITH x AS (SELECT ID n, PROJECT_NAME title FROM t_project) SELECT n,title FROM x",
+                "SELECT title, n FROM (SELECT ID n, PROJECT_NAME title FROM t_project) x",
+                "SELECT p.PROJECT_NAME FROM t_project p JOIN "
+                "(SELECT DISTINCT PROJECT_ID AS k FROM t_project_user) x ON p.ID=x.k"):
+            with self.subTest(sql=sql):
+                result = self.query(sql)
+                self.assertEqual(len(result.get("fields", [])), 1, result)
+                self.assertEqual([list(x.values()) for x in result["data"]], [["示例项目"]])
+                self.assertNotIn("executed_sql", result)
 
-    def _seed_created_times(self):
-        timestamps = (
-            "2024-02-28 23:59:59",
-            "2024-02-29 00:00:00",
-            "2024-02-29 12:34:56",
-            "2024-02-29 23:59:59",
-            "2024-03-01 00:00:00",
-            "2024-03-01 00:00:01",
-        )
-        self.fixture.run(
-            "UPDATE t_project SET PROJECT_RESEARCH_SERIAL_NO='T01',CREATE_TIME=? WHERE ID=10",
-            (timestamps[0],),
-        )
-        for number, timestamp in enumerate(timestamps[1:], start=2):
-            project = 12 + number
-            self.fixture.run(
-                "INSERT INTO t_project (ID,TENANT_ID,OPERATER_STATUS,PROJECT_NAME,"
-                "PROJECT_RESEARCH_SERIAL_NO,CREATE_TIME) VALUES (?,1,1,?,?,?)",
-                (project, f"日期项目{number}", f"T{number:02}", timestamp),
-            )
-            self.fixture.run("INSERT INTO t_project_user VALUES (1,1,?,51)", (project,))
-        return [{"项目编号": f"T{number:02}", "创建时间": timestamp}
-                for number, timestamp in enumerate(timestamps, start=1)]
+    def test_expressions_cannot_reveal_private_keys(self):
+        for sql in ("SELECT ID FROM t_project", "SELECT ID+1 AS n FROM t_project",
+                    "SELECT MAX(ID) FROM t_project", "SELECT TENANT_ID FROM t_project",
+                    "SELECT CONCAT('x',ID) FROM t_project",
+                    "WITH x AS (SELECT ID n FROM t_project) SELECT n+1 FROM x",
+                    "SELECT (SELECT ID FROM t_project LIMIT 1) FROM t_project"):
+            with self.subTest(sql=sql):
+                self.rejected(sql)
 
-    def test_datetime_date_filters_compare_whole_calendar_day(self):
-        rows = self._seed_created_times()
-        for operator, expected in (
-            ("=", rows[1:4]),
-            (">", rows[4:]),
-            (">=", rows[1:]),
-            ("<", rows[:1]),
-            ("<=", rows[:4]),
-        ):
-            with self.subTest(operator=operator):
-                result = self._ask(
-                    "项目列表", ["项目编号", "创建时间"], [["创建时间", operator, "2024-02-29"]],
-                    order=["项目编号", "ASC"],
-                )
-                self.assertEqual(result["status"], "ok", result)
-                # Include original timestamps so a DATE() projection that drops
-                # the time cannot accidentally satisfy the calendar-day check.
-                self.assertEqual(result["data"], expected)
+    def test_disallowed_fields_in_all_clauses(self):
+        for sql in ("SELECT * FROM t_staff", "SELECT s.* FROM t_staff s",
+                    "SELECT PHONES AS FULL_NAME FROM t_staff",
+                    "SELECT FULL_NAME FROM t_staff WHERE PHONES='HIDDEN'",
+                    "SELECT FULL_NAME FROM t_staff ORDER BY PHONES",
+                    "SELECT COUNT(*) FROM t_staff GROUP BY PHONES",
+                    "SELECT COUNT(*) FROM t_staff HAVING MAX(PHONES) IS NOT NULL",
+                    "SELECT COUNT(*) OVER(PARTITION BY PHONES) FROM t_staff",
+                    "SELECT COALESCE(PHONES,FULL_NAME) FROM t_staff",
+                    "SELECT FULL_NAME FROM t_staff UNION ALL SELECT PHONES FROM t_staff",
+                    "WITH x AS (SELECT PHONES n FROM t_staff) SELECT n FROM x",
+                    "SELECT FULL_NAME FROM t_staff s JOIN t_project p ON s.PHONES=p.PROJECT_NAME",
+                    "SELECT FULL_NAME FROM t_staff s WHERE EXISTS "
+                    "(SELECT 1 FROM t_project p WHERE p.PROJECT_NAME=s.PHONES)"):
+            with self.subTest(sql=sql):
+                self.rejected(sql)
 
-    def test_datetime_full_timestamp_keeps_exact_comparison(self):
-        rows = self._seed_created_times()
-        for operator, expected in (("=", rows[2:3]), (">=", rows[2:])):
-            with self.subTest(operator=operator):
-                result = self._ask(
-                    "项目列表", ["项目编号", "创建时间"],
-                    [["创建时间", operator, "2024-02-29 12:34:56"]], order=["项目编号", "ASC"],
-                )
-                self.assertEqual(result["status"], "ok", result)
-                self.assertEqual(result["data"], expected)
+    def test_unmapped_and_invalid_sources(self):
+        for sql in ("SELECT NAME FROM t_enterprise_role", "SELECT PROJECT_NAME FROM t_project; SELECT 1",
+                    "SELECT PROJECT_NAME FROM other.t_project",
+                    "SELECT PROJECT_NAME FROM t_project p JOIN t_project q USING (ID)",
+                    "WITH t_project AS (SELECT FULL_NAME FROM t_staff) SELECT FULL_NAME FROM t_project",
+                    "SELECT 1", "UPDATE t_project SET PROJECT_STATUS=2"):
+            with self.subTest(sql=sql):
+                self.rejected(sql)
 
-    def test_datetime_invalid_calendar_dates_are_denied(self):
-        for value in ("2023-02-29", "2024-02-30", "2024-13-01", "2024-00-01", "2024-02-00", "0000-01-01"):
-            for operator in ("=", ">", ">=", "<", "<="):
-                with self.subTest(value=value, operator=operator):
-                    self._assert_denied(self._ask("项目列表", ["项目名称"], [["创建时间", operator, value]]))
+    def test_detail_requires_single_record_in_visible_project(self):
+        sql = ("SELECT d.CERTIFICATE_NO FROM t_project_results d JOIN t_project p ON d.PROJECT_ID=p.ID "
+               "WHERE p.PROJECT_RESEARCH_SERIAL_NO='P01'")
+        self.rejected(sql)
+        self.rejected(sql + " AND d.NAME LIKE '示例%'")
+        self.rejected(sql + " AND (d.NAME='示例成果' OR 1=1)")
+        sql += " AND d.NAME='示例成果'"
+        self.assertEqual(self.rows(sql), [("C01",)])
+        self.m.run("INSERT INTO t_project_results SELECT * FROM t_project_results")
+        self.assertEqual(self.rows(sql + " LIMIT 1"), [])
 
-    def test_model_cannot_override_datetime_field_metadata(self):
-        self._assert_denied(self._ask(
-            "项目列表", ["项目名称"], [["创建时间", "=", "2024-02-29"]], datetime_fields=[],
-        ))
+    def test_independent_budget_scope_and_calendar_grain(self):
+        self.m.grant(240)
+        self.m.run("UPDATE t_project_budget SET DATE='2026-01-19', PERSONNEL_LABOR_COSTS=10.25")
+        self.assertEqual(self.rows("SELECT DATE,PERSONNEL_LABOR_COSTS FROM t_project_budget "
+                                   "WHERE PERSONNEL_LABOR_COSTS>10.2"), [("2026-01-01", 10.25)])
+        base = " FROM t_project_budget b JOIN t_project p ON b.PROJECT_ID=p.ID"
+        exact = base + " WHERE p.PROJECT_RESEARCH_SERIAL_NO='P01'"
+        self.assertEqual(self.rows("SELECT b.PERSONNEL_LABOR_COSTS" + exact), [(10.25,)])
+        self.rejected("SELECT p.PROJECT_NAME" + exact)
+        self.rejected("SELECT p.GENERAL_BUDGET" + exact)
+        self.rejected("SELECT b.DATE" + base + " WHERE p.PROJECT_NAME LIKE '示例%'")
+        self.rejected("SELECT b.DATE" + exact + " ORDER BY p.PROJECT_NAME")
+        self.rejected("SELECT b.DATE" + base)
+        self.rejected("SELECT COUNT(*) FROM t_project")
 
+    def test_decimal_worktime_calendar_and_timestamp(self):
+        self.m.run("UPDATE t_project_user_r_d_time SET R_D_HOUR=6.125 WHERE R_D_HOUR=6")
+        self.assertEqual(self.rows("SELECT R_D_HOUR FROM t_project_user_r_d_time "
+                                   "WHERE R_D_HOUR>=6.12 AND R_D_HOUR<6.13"), [(6.125,)])
+        self.m.run("UPDATE t_project SET CREATE_TIME='2026-01-02 21:11:12' WHERE ID=10")
+        self.assertEqual(self.rows("SELECT PROJECT_NAME FROM t_project WHERE "
+                                   "CREATE_TIME>='2026-01-02' AND CREATE_TIME<'2026-01-03'"), [("示例项目",)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM t_project WHERE "
+                                   "CREATE_TIME='2026-01-02 21:11:11'"), [(0,)])
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_truncation_applies_after_filtering(self):
+        self.m.conn.executemany("INSERT INTO t_project_user (TENANT_ID,OPERATER_STATUS,PROJECT_ID,STAFF_ID) VALUES (1,1,10,51)", [()] * 1000)
+        result = self.query("SELECT COUNT(*) OVER () n FROM t_project_user")
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["rowcount"], 1000)
+        self.assertEqual(result["data"][0]["n"], 1002)

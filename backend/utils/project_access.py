@@ -1,4 +1,4 @@
-"""Server-side grants for the isolated project-query demo. No client permission IDs."""
+"""Server-side grants for the project SQL Agent. No client permission IDs."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,16 +13,37 @@ from utils.sql_permissions import RESOURCE_DIR, SQLAccessDenied, positive_id
 def policy():
     config = json.loads((RESOURCE_DIR / "project_queries.json").read_text(encoding="utf-8"))
     codes = config["menu_codes"]
-    views = config["views"]
-    if (config["version"] != 1 or not codes or
-            {str(v["menu"]) for v in views.values()} != set(codes)):
-        raise ValueError("项目查询配置不完整")
-    for view in views.values():
-        if (not view["fields"] or any(not re.fullmatch(r'[\w]+', k) for k in view["fields"])
-                or not set(view.get("detail_keys", ())) <= view["fields"].keys()
-                or not isinstance(view.get("datetime_fields", []), list)
-                or not set(view.get("datetime_fields", ())) <= view["fields"].keys()):
-            raise ValueError("项目查询字段配置无效")
+    tables = config["tables"]
+    if config["version"] != 2 or not codes or not tables:
+        raise ValueError("SQL 权限配置不完整")
+
+    def identifier(name):
+        if not isinstance(name, str) or not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", name):
+            raise ValueError("权限配置含有非法标识符")
+
+    referenced = set()
+    for name, rule in tables.items():
+        identifier(name)
+        referenced.update(rule["read"])
+        for group in [*rule["read"].values(), rule["keys"], rule.get("locator", []),
+                      rule.get("detail", []), rule.get("membership", []), config["predicate_only"]]:
+            for column in group:
+                identifier(column)
+        calendar = rule.get("calendar")
+        if calendar:
+            identifier(calendar["source"])
+            for key in calendar["parts"]:
+                identifier(key)
+            if (calendar["grain"] not in ("day", "month")
+                    or set(calendar["parts"].values()) - {"YEAR", "MONTH", "DAY"}
+                    or (calendar["grain"] == "month" and "DAY" in calendar["parts"].values())):
+                raise ValueError("日期粒度配置无效")
+        if "membership" in rule:
+            link, foreign, local = rule["membership"]
+            if link not in tables or foreign not in tables[link]["keys"] or local not in rule["keys"]:
+                raise ValueError("成员范围关联未配置")
+    if referenced != set(codes):
+        raise ValueError("权限与字段映射不一致")
     rules = config["role_rules"]
     for status in ("role_enabled", "menu_enabled"):
         if type(rules[status]) is not int:
