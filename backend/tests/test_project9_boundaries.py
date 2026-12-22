@@ -139,3 +139,43 @@ class ProjectQueryBoundaryTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertEqual(result["rowcount"], 1000)
         self.assertEqual(result["data"][0]["n"], 1002)
+
+
+class ActiveProjectScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = MemoryDB()
+        self.addCleanup(self.fixture.conn.close)
+        self.fixture.grant(42, 179, 198, 240)
+        # Project 10 is assigned, 11 unassigned, 12 foreign, 13 deleted, 99 missing.
+        self.fixture.conn.executescript("""
+            UPDATE t_enterprise_role SET TENANT_ID=0, ID=1, NAME='超级管理员';
+            UPDATE tb_user_enterprise_role_tenant SET ENTERPRISE_ROLE_ID=1;
+            UPDATE tb_enterprise_role_menu_tenant SET ENTERPRISE_ROLE_ID=1;
+            INSERT INTO t_project_budget (TENANT_ID,OPERATER_STATUS,PROJECT_ID,PERSONNEL_LABOR_COSTS)
+                VALUES (1,1,11,13), (1,1,12,50), (1,1,13,100), (1,1,99,200);
+            INSERT INTO t_project_user (TENANT_ID,OPERATER_STATUS,PROJECT_ID,STAFF_ID)
+                VALUES (1,1,13,52);
+            INSERT INTO t_fixed_assets VALUES (32,1,1,'已撤项目设备','Z02');
+            INSERT INTO t_project_fixed_assets (TENANT_ID,OPERATER_STATUS,PROJECT_ID,FIXED_ASSETS_ID)
+                VALUES (1,1,13,32);
+        """)
+
+    def database(self, admin):
+        with patch.object(ProjectDB, "_initialize", lambda db, *args: self.fixture.initialize(db)):
+            db = ProjectDB(tenant_id=1, staff_id=51, authenticated_user_id=81, allow_all_projects=admin)
+        self.addCleanup(db.close)
+        return db
+
+    def test_unjoined_budget_includes_only_visible_live_projects(self):
+        for admin, expected in ((True, 23), (False, 10)):
+            with self.subTest(admin=admin):
+                result = self.database(admin).execute_sql(
+                    "SELECT SUM(PERSONNEL_LABOR_COSTS) AS total FROM t_project_budget")
+                self.assertEqual(result["data"], [{"total": expected}])
+
+    def test_admin_excludes_dimensions_linked_only_to_deleted_projects(self):
+        db = self.database(True)
+        for table, column, value in (("t_staff", "FULL_NAME", "示例甲"), ("t_fixed_assets", "NAME", "设备")):
+            with self.subTest(table=table):
+                result = db.execute_sql(f"SELECT {column} FROM {table}")
+                self.assertEqual(result["data"], [{column: value}])

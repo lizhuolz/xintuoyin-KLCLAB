@@ -104,6 +104,16 @@ def _detail_limit(name, rule, checked, perms):
     return exp.column("ID", quoted=True).eq(target.subquery())
 
 
+def _active_project(table_columns, perms):
+    """All-project access still requires an existing project in this tenant."""
+    _required("t_project" in perms.allowed_tables and
+              {"ID", "TENANT_ID", "OPERATER_STATUS"} <= table_columns.get("t_project", set()))
+    projects = (exp.select("ID").from_("t_project")
+                .where(exp.column("TENANT_ID").eq(perms.tenant_id),
+                       exp.column("OPERATER_STATUS") > 0))
+    return exp.In(this=exp.column("PROJECT_ID", quoted=True), query=projects.subquery())
+
+
 def _membership(rule, table_columns, perms, name):
     """Restrict shared dimensions and facts via their project member link."""
     link, foreign, local = rule["membership"]
@@ -117,7 +127,9 @@ def _membership(rule, table_columns, perms, name):
         left = exp.Tuple(expressions=[exp.column("PROJECT_ID", quoted=True), left])
     tests = [exp.column("TENANT_ID", quoted=True).eq(perms.tenant_id),
              exp.column("OPERATER_STATUS", quoted=True) > 0]
-    if not perms.allow_all_projects:
+    if perms.allow_all_projects:
+        tests.append(_active_project(table_columns, perms))
+    else:
         _required(perms.project_ids, "no_projects")
         tests.append(exp.column("PROJECT_ID", quoted=True).isin(*perms.project_ids))
     q = exp.select(*projected).from_(exp.to_table(link)).where(*tests)
@@ -213,7 +225,13 @@ class MenuGuard:
                          set(self.config["predicate_only"]) | set(rule.get("locator", [])))
             permitted &= columns.get(name, set())
             _required(permitted and {"TENANT_ID", "OPERATER_STATUS"} <= columns[name])
-            predicate = (_membership(rule, columns, perms, name) if "membership" in rule else None)
+            predicate = None
+            if "membership" in rule:
+                predicate = _membership(rule, columns, perms, name)
+            elif perms.allow_all_projects and "PROJECT_ID" in rule["keys"] and not rule.get("detail"):
+                # Detail records already join the live project in _detail_limit.
+                _required("PROJECT_ID" in columns[name])
+                predicate = _active_project(columns, perms)
             access[name] = TableAccess(frozenset(permitted), predicate, calendar)
 
         # Resolve aliases, derived tables, CTEs, correlated columns and UNION
